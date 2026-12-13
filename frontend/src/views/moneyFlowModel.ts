@@ -3,10 +3,21 @@ import type { Account, Txn } from "../api/types";
 
 type Amount = { name: string; value: bigint };
 type Category = Amount & { id: number; children: (Amount & { id: number })[] };
-type Filters = { salaryOnly: boolean; excludeTax: boolean };
+export type Filters = { salaryOnly: boolean; excludeTax: boolean };
 
 const descending = (a: Amount, b: Amount) => a.value === b.value ? 0 : a.value > b.value ? -1 : 1;
 const sum = (items: Amount[]) => items.reduce((total, item) => total + item.value, 0n);
+
+type Totals = { amount: bigint; count: bigint };
+type Bucket = { excluded: number; direct: Map<number, Totals>; roots: Map<number, Totals> };
+
+function record(index: Map<number, Totals>, id: number, amount: bigint, seen: Set<number>) {
+  const totals = index.get(id) ?? { amount: 0n, count: 0n };
+  totals.amount += amount;
+  if (!seen.has(id)) totals.count++;
+  seen.add(id);
+  index.set(id, totals);
+}
 
 export function ledger(accounts: Account[], transactions: Txn[], today: string) {
   const byId = new Map(accounts.map(a => [a.id, a]));
@@ -22,23 +33,32 @@ export function ledger(accounts: Account[], transactions: Txn[], today: string) 
   }
 
   // Keep a bucket even when only transfers were posted or all transactions were excluded.
-  const months = new Map<string, { excluded: number; amounts: Map<number, bigint> }>();
+  const months = new Map<string, Bucket>();
   for (const t of transactions) {
     if (t.scenario_id !== 1 || t.date > today) continue;
     const month = t.date.slice(0, 7);
-    const bucket = months.get(month) ?? { excluded: 0, amounts: new Map<number, bigint>() };
+    const bucket: Bucket = months.get(month) ?? { excluded: 0, direct: new Map(), roots: new Map() };
     months.set(month, bucket);
     if (!t.postings.every(p => p.amount.currency === "KRW" && byId.get(p.account_id)?.currency === "KRW")) {
       bucket.excluded++;
       continue;
     }
+    // A split can touch several children of one root, or the same child twice.
+    const seenDirect = new Set<number>(), seenRoots = new Set<number>();
     for (const p of t.postings) {
       const type = byId.get(p.account_id)?.type;
       if (type !== "income" && type !== "expense") continue;
       const value = BigInt(p.exact_minor ?? p.amount.amount);
-      const prior = bucket.amounts.get(p.account_id) ?? 0n;
-      bucket.amounts.set(p.account_id, prior + (type === "income" ? -value : value));
+      const signed = type === "income" ? -value : value;
+      record(bucket.direct, p.account_id, signed, seenDirect);
+      record(bucket.roots, paths.get(p.account_id)!.root.id, signed, seenRoots);
     }
+  }
+
+  function statistics(month: string, id: number, subtree: boolean) {
+    const bucket = months.get(month);
+    if (!bucket) return null;
+    return (subtree ? bucket.roots : bucket.direct).get(id) ?? { amount: 0n, count: 0n };
   }
 
   function report(period: string, filters: Filters) {
@@ -47,7 +67,7 @@ export function ledger(accounts: Account[], transactions: Txn[], today: string) 
     let excluded = 0;
     for (const [, bucket] of selected) {
       excluded += bucket.excluded;
-      for (const [id, value] of bucket.amounts) direct.set(id, (direct.get(id) ?? 0n) + value);
+      for (const [id, totals] of bucket.direct) direct.set(id, (direct.get(id) ?? 0n) + totals.amount);
     }
     const groups = new Map<number, Category>();
     for (const [id, value] of direct) {
@@ -67,7 +87,7 @@ export function ledger(accounts: Account[], transactions: Txn[], today: string) 
   }
 
   const years = new Set([today.slice(0, 4), ...[...months.keys()].map(m => m.slice(0, 4))]);
-  return { years: [...years].sort().reverse(), report };
+  return { years: [...years].sort().reverse(), report, statistics, firstMonth: [...months.keys()].sort()[0] ?? today.slice(0, 7) };
 }
 
 export type Report = ReturnType<ReturnType<typeof ledger>["report"]>;

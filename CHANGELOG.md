@@ -4,6 +4,8 @@ All notable changes to MoneyMap are documented in this file.
 
 ## Unreleased
 
+- Use **분류별 추이** and **전년 동월 비교** in **자금 흐름** to compare monthly income or expenses by account. Switch between amounts and transaction counts, overlay a three-month moving average, and open the underlying transactions in read-only history.
+
 - Explore **자금 흐름** at `/money-flow`. Compare income and expenses by year or month, expand account groups, and try excluding taxes or counting salary alone. The Sankey shows the difference without assuming where it was saved or borrowed.
 
 - Branch from an active scenario to compare a new assumption with its parent forecast. The child starts at the parent’s projected close and follows subsequent changes to inherited rules and planned transactions.
