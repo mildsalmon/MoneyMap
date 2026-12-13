@@ -1,0 +1,72 @@
+.money-flow { display: grid; gap: 16px; grid-template-columns: minmax(0,1fr); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.main .money-flow h1 { margin: 0; }
+.money-flow .muted { color: var(--muted); font-size: 13px; }
+.money-flow h2 { font-size: 17px; }
+.mf-row, .mf-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; justify-content: space-between; }
+.mf-controls { justify-content: flex-start; }
+.money-flow button, .mf-controls select {
+  font: inherit; background: var(--surface); color: var(--ink); padding: 5px 10px;
+  border: 1px solid var(--line); border-radius: 9px; min-height: 44px;
+}
+.money-flow button:hover, .money-flow button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent); }
+.money-flow button[aria-pressed=true] { border-color: var(--accent); font-weight: 650; }
+.mf-controls label { display: flex; align-items: center; gap: 5px; min-height: 44px; cursor: pointer; }
+.mf-controls input { accent-color: var(--accent); width: 16px; height: 16px; }
+.mf-cards, .mf-grid { display: grid; gap: 14px; grid-template-columns: repeat(3,minmax(0,1fr)); }
+.mf-cards > div { border-radius: 16px; color: var(--muted); background: var(--surface); padding: 16px 20px; border: 1px solid var(--line); }
+.mf-cards strong { display: block; font-size: clamp(18px,2vw,28px); color: var(--ink); }
+.mf-cards > div:last-child { background: var(--ink); color: var(--surface); }
+.mf-cards > div:last-child strong { color: inherit; }
+.mf-grid { grid-template-columns: minmax(0,2fr) minmax(300px,1fr); }
+.mf-history { grid-column: 1 / -1; }
+.mf-chart { container-type: inline-size; }
+.mf-diagram { position: relative; height: 340px; margin: 10px 0; }
+.mf-left, .mf-right { position: absolute; width: 50%; height: 100%; top: 0; }
+.mf-right { right: 0; }
+.mf-diagram svg { position: absolute; width: calc(100% - 116px); height: 100%; left: 116px; }
+.mf-right svg { transform: scaleX(-1); left: 0; }
+.mf-center { width: 6px; background: var(--ink); position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); border-radius: 3px; }
+.mf-label { position: absolute; width: 112px; transform: translateY(-50%); font-size: 13px; }
+.mf-label b, .mf-label span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mf-label span { color: var(--muted); }
+.mf-right .mf-label { right: 0; text-align: right; }
+.mf-income { color: var(--chart-baseline); }
+.mf-expense { color: var(--accent); }
+.mf-surplus { color: var(--chart-s2); }
+.mf-deficit { color: var(--danger); }
+.mf-adjustment { color: var(--chart-s1); }
+.mf-diagram g { fill: currentColor; }
+.mf-scroll { max-height: 345px; overflow-y: auto; margin: 10px 0; padding-right: 6px; }
+.mf-scroll .mf-row { min-height: 35px; gap: 4px; }
+.mf-scroll > div, .mf-scroll summary { padding-bottom: 7px; }
+.money-flow summary { cursor: pointer; min-height: 44px; }
+.mf-scroll summary { list-style: none; }
+.mf-scroll summary b:after { content: " ＋"; color: var(--muted); }
+.mf-scroll details[open] b:after { content: " −"; }
+.mf-scroll i, .mf-history i { display: inline-block; height: 5px; border-radius: 4px; background: currentColor; }
+.mf-scroll i { display: block; }
+.mf-history i { height: 10px; width: 10px; margin-right: 5px; }
+.mf-trend { display: flex; overflow-x: auto; gap: 2px; margin: 12px 0; }
+.mf-trend button { flex: 1 0 64px; padding: 5px 0; border-color: transparent; }
+.mf-change { display: block; margin-bottom: 5px; font-size: 12px; }
+.mf-bars { display: block; height: 110px; position: relative; margin-bottom: 5px; }
+.mf-bars i { position: absolute; width: min(25%,24px); margin: 0; left: 52%; }
+.mf-bars i.mf-income { right: 52%; left: auto; }
+.mf-zero { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line-strong); }
+@container (max-width: 465px) {
+  .mf-label { width: 76px; font-size: 12px; }
+  .mf-diagram svg { width: calc(100% - 80px); left: 80px; }
+  .mf-right svg { left: 0; }
+}
+@media(max-width: 1120px) {
+  .mf-grid { grid-template-columns: minmax(0,1fr); }
+  .mf-list { grid-row: 3; }
+  .mf-scroll { max-height: none; }
+}
+@media(max-width: 720px) {
+  .mf-cards { gap: 8px; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .mf-cards > div { padding: 10px; }
+  .mf-cards > div:last-child { grid-column: 1 / -1; }
+  .mf-controls { gap: 5px; }
+  .mf-controls select { font-size: 16px; }
+}

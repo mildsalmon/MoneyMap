@@ -4,6 +4,8 @@ All notable changes to MoneyMap are documented in this file.
 
 ## Unreleased
 
+- Explore **자금 흐름** at `/money-flow`. Compare income and expenses by year or month, expand account groups, and try excluding taxes or counting salary alone. The Sankey shows the difference without assuming where it was saved or borrowed.
+
 - Branch from an active scenario to compare a new assumption with its parent forecast. The child starts at the parent’s projected close and follows subsequent changes to inherited rules and planned transactions.
 
 - Record cash exchanges in **외화 원장** with linked, independently balanced KRW and foreign entries. Confirm the actual debit or credit, quantity, fee, and the date and source of the trade rate. A dated manual valuation shows the priced subtotal and identifies unpriced balances.
