@@ -4,6 +4,7 @@ import { fmtAbbrev, fmtDelta, fmtWon } from "../format";
 import { statisticsToday } from "./statisticsQuery";
 import { useQuery } from "./scenarios/useQuery";
 import { ledger, sankey, type Report, type Stream } from "./moneyFlowModel";
+import { CategoryTrendPanel } from "./CategoryTrendPanel";
 import "./moneyFlow.css";
 
 function ribbons(items: Stream[], scale: number, totalHeight: number, right: boolean) {
@@ -106,6 +107,7 @@ function Trend({ rows, selected, choose }: {
 
 export function MoneyFlow({ gen }: { gen: number }) {
   const today = statisticsToday(), thisYear = today.slice(0, 4);
+  const [reset, setReset] = useState(0);
   const [year, setYear] = useState(thisYear);
   const [month, setMonth] = useState("");
   const [excludeTax, setExcludeTax] = useState(false);
@@ -143,7 +145,7 @@ export function MoneyFlow({ gen }: { gen: number }) {
         </select>
         <label><input type="checkbox" checked={excludeTax} onChange={e => setExcludeTax(e.target.checked)} />세금 제외</label>
         <label><input type="checkbox" checked={salaryOnly} onChange={e => setSalaryOnly(e.target.checked)} />급여만 보기</label>
-        <button onClick={() => { chooseYear(thisYear); setExcludeTax(false); setSalaryOnly(false); }}>초기화</button>
+        <button onClick={() => { chooseYear(thisYear); setExcludeTax(false); setSalaryOnly(false); setReset(r => r + 1); }}>초기화</button>
         <button onClick={query.reload}>새로고침</button>
       </div>
     </header>
@@ -162,11 +164,14 @@ export function MoneyFlow({ gen }: { gen: number }) {
       </section>
       <Breakdown report={data} />
       <section className="panel mf-history">
-        <div className="mf-row"><h2>{year ? year + "년 월별" : "연도별"} 수지</h2>
-          <span><i className="mf-income" />수입　<i className="mf-expense" />지출</span>
-        </div>
-        <Trend rows={rows} selected={month} choose={key => year ? setMonth(key === month ? "" : key) : chooseYear(key)} />
-        <p className="muted">막대 위 숫자는 차액입니다. 막대를 선택하면 해당 기간의 흐름을 볼 수 있습니다. 현재 달은 오늘까지 집계합니다.</p>
+        <CategoryTrendPanel key={reset} data={query.data} filters={filters} today={today}
+          end={month ? period : !year || year === thisYear ? today.slice(0, 7) : year + "-12"}>
+          <div className="mf-row"><h2>{year ? year + "년 월별" : "연도별"} 수지</h2>
+            <span><i className="mf-income" />수입　<i className="mf-expense" />지출</span>
+          </div>
+          <Trend rows={rows} selected={month} choose={key => year ? setMonth(key === month ? "" : key) : chooseYear(key)} />
+          <p className="muted">막대 위 숫자는 차액입니다. 막대를 선택하면 해당 기간의 흐름을 볼 수 있습니다. 현재 달은 오늘까지 집계합니다.</p>
+        </CategoryTrendPanel>
       </section>
     </div>
     <details><summary>집계 기준</summary>

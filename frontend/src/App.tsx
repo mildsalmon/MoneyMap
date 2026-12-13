@@ -41,7 +41,8 @@ export function App() {
   const location = useLocation();
   const paths: Record<View, string> = { dashboard: "/", statistics: "/statistics", flow: "/money-flow", input: "/transactions/new", history: "/transactions", accounts: "/accounts", rules: "/rules", scenarios: "/scenarios", fx: "/fx", installments: "/installments" };
   const onReconciliation = useMatch("/accounts/reconciliation/*") !== null;
-  const view = onReconciliation ? "accounts" : location.pathname.startsWith("/scenarios") ? "scenarios" : /^\/transactions\/\d+\/edit$/.test(location.pathname) ? "history" : (Object.keys(paths) as View[]).find(key => paths[key] === location.pathname);
+  const onFlow = useMatch("/money-flow/*") !== null;
+  const view = onFlow ? "flow" : onReconciliation ? "accounts" : location.pathname.startsWith("/scenarios") ? "scenarios" : /^\/transactions\/\d+\/edit$/.test(location.pathname) ? "history" : (Object.keys(paths) as View[]).find(key => paths[key] === location.pathname);
   const setView = (next: View) => navigate(paths[next]);
   const [online, setOnline] = useState(true);
   const [status, setStatus] = useState<Awaited<ReturnType<typeof api.status>> | null>(null);
@@ -61,7 +62,6 @@ export function App() {
   }, []);
 
   const onStatistics = useMatch("/statistics") !== null;
-  const onFlow = useMatch("/money-flow") !== null;
   const readOnlyEntry = onFlow || onStatistics || onReconciliation || view === "fx";
   const didMaterialize = useRef(false);
   useEffect(() => {
@@ -161,6 +161,7 @@ export function App() {
           <Route path="/" element={<Dashboard {...viewProps} />} />
           <Route path="/money-flow" element={<MoneyFlow gen={gen} />} />
           <Route path="/statistics" element={<Statistics {...viewProps} />} />
+          <Route path="/money-flow/history" element={<History {...viewProps} deletion={historyDeletion} readOnly />} />
           <Route path="/transactions/new" element={<TxnInput {...viewProps} />} />
           <Route path="/transactions/:id/edit" element={<TxnEdit {...viewProps} />} />
           <Route path="/transactions" element={<History {...viewProps} deletion={historyDeletion} />} />
