@@ -165,7 +165,11 @@ export function CategoryTrendPanel({ data, today, end, filters, children }: {
           {nested.map(c => <option key={c.id} value={c.id}>{c.name} 세부</option>)}
         </select>
         {!compare && <label><input type="checkbox" checked={moving} onChange={e => setMoving(e.target.checked)} />3개월 이동평균</label>}
-        <button onClick={() => setSelection(null)}>상위 3개</button>
+        <div role="group" aria-label="분류 선택" className="mf-controls">
+          <button disabled={!options.length} onClick={() => setSelection(null)}>상위 3개</button>
+          <button disabled={selected.length === options.length} onClick={() => setSelection(options.map(o => o.id))}>모두 선택</button>
+          <button disabled={!selected.length} onClick={() => setSelection([])}>모두 해제</button>
+        </div>
       </div>
       <div className="ct-choices">{options.map(o => {
         const active = series.find(s => s.id === o.id);
