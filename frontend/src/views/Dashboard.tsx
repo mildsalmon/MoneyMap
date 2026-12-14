@@ -1,4 +1,5 @@
-import { AccountHistoryLink } from "./AccountHistoryLink";
+import { DashboardExpenses } from "./DashboardExpenses";
+import { rankExpenses } from "./expenseRanks";
 import { historyPreset } from "./historyQueryState";
 import { useMemo, useState } from "react";
 import { ArrowDownLeft, ArrowUpRight, CalendarDays, PenLine, Repeat, ScrollText, Wallet } from "lucide-react";
@@ -27,10 +28,11 @@ export function Dashboard({ gen, go }: ViewProps) {
   const balances = balancesQuery.data;
   const series = projectionQuery.data?.series.filter(series => series.points.length > 0);
 
-  const month = todayIso().slice(0, 7);
+  const period = historyPreset("this-month");
+  const month = period.start.slice(0, 7);
   const accountById = useMemo(() => new Map(accounts.map(a => [a.id, a])), [accounts]);
 
-  const { income, expense, expensesByAccount } = useMemo(() => {
+  const { income, expense, ranks } = useMemo(() => {
     let income = 0n, expense = 0n;
     const byExpense = new Map<number, bigint>();
     for (const t of txns) {
@@ -46,8 +48,7 @@ export function Dashboard({ gen, go }: ViewProps) {
         }
       }
     }
-    const expensesByAccount = [...byExpense.entries()].sort((a, b) => a[1] > b[1] ? -1 : a[1] < b[1] ? 1 : 0);
-    return { income, expense, expensesByAccount };
+    return { income, expense, ranks: rankExpenses(accountById, byExpense) };
   }, [txns, month, accountById]);
 
   // 온보딩 (D11): 3단계 완료 전에는 빈 차트를 보여주지 않는다
@@ -183,24 +184,7 @@ export function Dashboard({ gen, go }: ViewProps) {
         <DashboardBalances accounts={accounts} balances={balances}
           ready={!!supportQuery.data && !!balances} unavailable={!!supportQuery.error || !!balancesQuery.error}
           error={balancesQuery.error} reload={balancesQuery.reload} />
-        <section className="dashboard-expenses" aria-label="이번 달 계정별 지출">
-          <h2>지출 살펴보기</h2>
-          <p className="dashboard-section-note">이번 달 계정별 기록 · 환급 포함</p>
-          <table className="ledger">
-            <thead><tr><th>이번 달 지출</th><th className="num">₩</th></tr></thead>
-            <tbody>
-              {expensesByAccount.map(([id, amt]) => (
-                <tr key={id}>
-                  <td><AccountHistoryLink accountId={id} start={historyPreset("this-month").start} end={historyPreset("this-month").end} includeChildren={false}>{accounts.find((a) => a.id === id)?.name ?? id}</AccountHistoryLink></td>
-                  <td className="num">{amt.toLocaleString("ko-KR")}</td>
-                </tr>
-              ))}
-              {supportQuery.data && expensesByAccount.length === 0 && (
-                <tr><td colSpan={2} style={{ color: "var(--muted)" }}>이번 달 지출 기록이 없습니다</td></tr>
-              )}
-            </tbody>
-          </table>
-        </section>
+        <DashboardExpenses {...ranks} start={period.start} end={period.end} ready={!!supportQuery.data} />
       </div>
     </div>
   );

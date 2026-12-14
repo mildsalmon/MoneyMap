@@ -123,6 +123,7 @@ test("표준 시드 후 그룹 아래 소분류를 추가하고 그 소분류로
 
   await nav(page, "대시보드").click();
   await expect(page.locator(".strip")).toContainText("₩12,345");
+  await page.getByRole("tab", { name: "세부 계정별" }).click();
   await expect(page.locator("table.ledger", { hasText: "이번 달 지출" })).toContainText("야식");
 });
 

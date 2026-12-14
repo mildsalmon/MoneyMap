@@ -102,6 +102,7 @@ test("account, dashboard and statistics links expose their period and scope with
   await expect(page.getByRole("link", { name: "생활비 그룹", exact: true })).toHaveAttribute("href", /start=0001-01-01.*account_id=201&include_descendants=true/);
   await expect(page.getByRole("link", { name: "보관계정", exact: true })).toBeVisible();
   await page.goto("/");
+  await page.getByRole("button", { name: "생활비 그룹 펼치기" }).click();
   await expect(page.getByRole("link", { name: "식비", exact: true })).toHaveAttribute("href", /start=2026-09-01&end=2026-09-30.*account_id=101/);
   await expect(page.getByRole("link", { name: "현금", exact: true })).toHaveAttribute("href", /start=0001-01-01.*account_id=102/);
   const data: Statistics = { start: "2026-09-01", end: "2026-09-15", as_of: "2026-09-15", currency: "KRW", transaction_count: 1, excluded_transaction_count: 0,

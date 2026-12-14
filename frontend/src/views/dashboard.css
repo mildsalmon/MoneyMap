@@ -82,3 +82,16 @@
   .dashboard-chart-content .chart-wrap { min-width: 920px; }
   .dashboard-chart-scroll-hint { display: block; font-size: 12px; color: var(--muted); margin: 0 0 12px; }
 }
+
+.dashboard-expenses [role="tablist"] { display: flex; gap: 4px; margin-bottom: 12px; background: var(--workspace); border-radius: 10px; padding: 4px; }
+.dashboard-expenses button { min-height: 44px; border: none; background: transparent; border-radius: 8px; color: var(--muted); }
+.dashboard-expenses [role="tab"] { flex: 1; font-size: 13px; }
+.dashboard-expenses [aria-selected="true"], .expense-entry button:hover { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.dashboard-expenses button:focus-visible { outline: 2px solid var(--accent); }
+.dashboard-page .dashboard-expenses .ledger td { padding-block: 4px; }
+.dashboard-page .dashboard-expenses .ledger .num { width: 8.5em; white-space: normal; overflow-wrap: anywhere; }
+.expense-entry { display: flex; align-items: center; gap: 4px; }
+.expense-entry button { flex: 0 0 44px; display: grid; place-items: center; }
+.expense-entry .account-history-link { display: flex; align-items: center; min-height: 44px; min-width: 44px; flex: 1; }
+.expense-entry button + a { font-weight: 650; }
+.expense-entry.nested a:first-child { margin-inline-start: 48px; }
