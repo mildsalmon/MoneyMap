@@ -18,7 +18,7 @@ type Source = {
 export type Report = {
   unpaid_total: string; overdue_total: string; unscheduled_settlement_total: string;
   rows: Commitment[]; cash: Record<string, string>;
-  candidates: { status: string; token: string; options: Source[] }[];
+  candidates: { status: string; needs_projection_decision: boolean; token: string; options: Source[] }[];
 };
 export type Outflow = {
   transaction_id: number; transaction_version: string; posting_id: number;

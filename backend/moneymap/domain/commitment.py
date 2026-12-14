@@ -5,8 +5,11 @@ from datetime import date, timedelta
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
+from .money import PositiveMinor
+
+TITLE_LIMIT = 160
 Rollover = Literal["none", "next_business_day"]
 
 
@@ -70,19 +73,12 @@ def monthly(records, month: str, as_of: str, rollover: Rollover = "none"):
     )
 
 
-def minor(value):
-    if isinstance(value, str) and value.isascii() and value.isdecimal() and len(value) <= 19:
-        return int(value)
-    return value
-
-
 def iso(value):
     return date.fromisoformat(value).isoformat()
 
 
 Day = Annotated[str, Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"), AfterValidator(iso)]
 Id = Annotated[int, Field(strict=True, gt=0, lt=2**53)]
-Amount = Annotated[int, Field(strict=True, gt=0, lt=2**63), BeforeValidator(minor)]
 
 
 class Command(BaseModel):
@@ -93,8 +89,8 @@ class Command(BaseModel):
 
 class Schedule(Command):
     id: Id | None = None
-    title: str = Field(min_length=1, max_length=160)
-    amount: Amount
+    title: str = Field(min_length=1, max_length=TITLE_LIMIT)
+    amount: PositiveMinor
     due_date: Day
     settlement_date: Day | None = None
     currency: Literal["KRW"] = "KRW"
@@ -108,7 +104,7 @@ class Allocation(Command):
     transaction_id: Id
     transaction_version: str = Field(pattern=r"^[0-9a-f]{32}$")
     posting_id: Id
-    allocated_amount: Amount
+    allocated_amount: PositiveMinor
     replace_id: Id | None = None
 
 

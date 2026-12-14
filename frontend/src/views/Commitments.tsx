@@ -29,7 +29,7 @@ export function Commitments({ gen }: { gen: number }) {
   const [asOf, setAsOf] = useState(today);
   const [roll, setRoll] = useState("none");
   const [id, setId] = useState<number>();
-  const [drafts, setDrafts] = useState<Record<string, Details>>({});
+  const [drafts, setDrafts] = useState<Record<string, Partial<Details>>>({});
   const [selections, setSelections] = useState<Record<string, Selection>>({});
   const [amounts, setAmounts] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -41,11 +41,15 @@ export function Commitments({ gen }: { gen: number }) {
   const data = query.data;
   const row = data?.rows.find(r => r.id === id);
   const key = String(id ?? month);
-  const draft = drafts[key] ?? (row ? details(row) : {
+  const base = row ? details(row) : {
     title: "", amount: "", version: 0, settlement_date: null,
     due_date: month === today.slice(0, 7) ? today : month + "-01",
+  };
+  // Rebase only user-edited fields on the latest row, retaining the original version for comparison.
+  const draft = { ...base, ...drafts[key] };
+  const edit = (change: Partial<Details>) => setDrafts({
+    ...drafts, [key]: { version: draft.version, ...drafts[key], ...change },
   });
-  const edit = (change: Partial<Details>) => setDrafts({ ...drafts, [key]: { ...draft, ...change } });
   const selection = selections[key] ?? { day: today, posting: "", stage: "payment" };
   const select = (change: Partial<Selection>) => setSelections({ ...selections, [key]: { ...selection, ...change } });
   const picker = useQuery(`postings:${selection.day}:${gen}:${id}`, signal => id
@@ -187,11 +191,17 @@ export function Commitments({ gen }: { gen: number }) {
           <h2>이번 달 일정 후보</h2>
           <p>원래 마감일 기준입니다. 선택한 일정만 합계에 반영합니다. 결제일은 직접 지정하세요.</p>
           {data.candidates.map(group => <article key={group.token}>
-            {group.status === "pending_duplicate" && <p>중복 보류 · 하나만 선택하세요.</p>}
-            {group.options.map(o => <button className="btn secondary" key={o.key} onClick={() =>
-              save({ version: 0, month, token: group.token, source_key: o.key }, "source")}>
-              {sources[o.kind]} #{o.source_id} · {o.due_date} · {o.title} · {won(o.amount)} 확정
-            </button>)}
+            {group.needs_projection_decision
+              ? <p>중복 보류 · <Link to="/installments">할부 관리</Link>에서 카드 청구액에 포함할지 확인하세요.</p>
+              : group.status === "pending_duplicate" && <p>중복 보류 · 하나만 선택하세요.</p>}
+            {group.options.map(o => {
+              const label = `${sources[o.kind]} #${o.source_id} · ${o.due_date} · ${o.title} · ${won(o.amount)}`;
+              return group.needs_projection_decision ? <p key={o.key}>{label}</p> :
+                <button className="btn secondary" key={o.key} onClick={() =>
+                  save({ version: 0, month, token: group.token, source_key: o.key }, "source")}>
+                  {label} 확정
+                </button>;
+            })}
           </article>)}
         </section>}
       </>}

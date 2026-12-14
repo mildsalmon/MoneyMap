@@ -8,10 +8,10 @@ from moneymap.domain.commitment import (
     monthly,
     stage_totals,
 )
-from moneymap.domain.errors import DomainConflictError
+from moneymap.domain.errors import DomainConflictError, DomainValidationError
 from moneymap.domain.scenario import ACTUAL_SCENARIO_ID
 
-from .commitment_sources import candidates, select_source
+from .commitment_sources import OUTFLOW_ACCOUNTS, candidates, select_source
 from .common import _account_write
 
 OUTFLOWS = f"""
@@ -114,6 +114,10 @@ def _allocate(conn, command: Allocation):
 
 
 def _schedule(conn, command: Schedule):
+    if command.account_id is not None and not conn.execute(
+        OUTFLOW_ACCOUNTS + " AND a.id=?", (command.account_id,)
+    ).fetchone():
+        raise DomainValidationError("사용 중인 원화 자산·부채 말단 계정을 선택하세요")
     values = (
         command.title,
         command.amount,

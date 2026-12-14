@@ -16,7 +16,7 @@
 .commitments :is(button, a, select, input), .rules-page :is(button, a, select, input) { min-height: 44px; }
 @media (max-width: 720px) {
   .commitments .panel { padding: 16px; }
-  .main:has(.commitments, .rules-page) button { min-height: 44px; }
+  .main:has(.commitments, .rules-page) :is(button, a, select, input) { min-width: 44px; min-height: 44px; }
 }
 .commitments .cm-feedback { position: sticky; top: 0; z-index: 1; background: var(--accent-soft); color: var(--ink); padding: 12px 16px; border-radius: 8px; }
 .commitments [data-cash] { display: flex; justify-content: space-between; gap: 12px; }

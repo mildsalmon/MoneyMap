@@ -5,7 +5,10 @@ test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
 async function touch(page: Page) {
   expect(await page.locator("a:visible,button:visible,select:visible,input:visible").evaluateAll(nodes =>
-    nodes.filter(n => n.getBoundingClientRect().height < 44).map(n => n.outerHTML.slice(0,100)))).toEqual([]);
+    nodes.map(n => {
+      const { width, height } = n.getBoundingClientRect();
+      return { width, height, element: n.outerHTML.slice(0,100) };
+    }).filter(({width, height}) => width < 44 || height < 44))).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 }
 
@@ -103,7 +106,10 @@ test("두 단계 배분과 초안 보존, 최신본 비교, 거래 정정과 삭
     await expect(row).toContainText("미결제 ₩10");
     await expect(page.locator(`[data-cash="${month}-20"]`)).toContainText("₩10");
     await touch(page);
-    const update = await post({...command, ...receipt, request_id: crypto.randomUUID(), version:3, due_date:month.slice(0,4)+"-02-01", title:tag + "외부"});
+    const category = await request.post(base + "/living-categories", {data:{name:tag}});
+    expect(category.status()).toBe(201);
+    const external = {due_date: month.slice(0,4)+"-02-01", account_id: cash, category_id: (await category.json()).id};
+    const update = await post({...command, ...receipt, request_id: crypto.randomUUID(), version:3, ...external, title:tag + "외부"});
     expect(update.status()).toBe(200);
     await page.getByRole("button",{name:"일정 저장"}).click();
     await expect(page.getByRole("alert")).toContainText(tag + "외부");
@@ -118,6 +124,8 @@ test("두 단계 배분과 초안 보존, 최신본 비교, 거래 정정과 삭
     await expect(page.getByLabel("조회 월")).toBeDisabled();
     release();
     await expect(row).toContainText(tag + "초안");
+    const latest = await (await request.get(base + "/commitments?month=" + external.due_date.slice(0,7))).json();
+    expect(latest.rows.find((r:{id:number})=>r.id === receipt.id)).toMatchObject({...external, title:tag + "초안"});
     const edit = await request.put(base + "/transactions/" + payment.id, {data:{
       request_id:crypto.randomUUID(), expected_version:payment.version, date:payment.date, description:tag + "정정",
       memo:payment.memo, tags:payment.tags, postings:payment.postings.map(({account_id, posting_id, amount}: Record<string,number>)=>({account_id, posting_id, amount})),
@@ -125,7 +133,7 @@ test("두 단계 배분과 초안 보존, 최신본 비교, 거래 정정과 삭
     expect(edit.status()).toBe(200);
     expect((await request.delete(base + "/transactions/" + settlement.id)).ok()).toBeTruthy();
     await page.reload();
-    await page.getByLabel("조회 월").fill(month);
+    await page.getByLabel("조회 월").fill(external.due_date.slice(0,7));
     await expect(row).toContainText("재연결 필요");
     await expect(row).toContainText("미납 ₩30");
     await expect(row).toContainText("미결제 ₩30");
@@ -154,7 +162,7 @@ test("규칙·할부 회차 확정, 주말과 미정 금액, 배너 삭제 후 �
   expect(rule.status()).toBe(201);
   const ruleId = (await rule.json()).id;
   const manual = await request.post(base+"/commitments",{data:{request_id:crypto.randomUUID(),version:0,
-    due_date:due, title:tag+"단발",amount:"30"}});
+    due_date:due, title:"목",amount:"30"}});
   const manualId = (await manual.json()).id;
   const chooseMonth = () => page.getByLabel("조회 월").fill(month);
   try {
@@ -174,7 +182,7 @@ test("규칙·할부 회차 확정, 주말과 미정 금액, 배너 삭제 후 �
     await chooseMonth();
     await expect(row).toHaveCount(1);
     await expect(group).toHaveCount(0);
-    await expect(page.locator(`[data-commitment="${manualId}"]`)).toContainText(tag+"단발");
+    await expect(page.locator(`[data-commitment="${manualId}"]`)).toContainText("목");
     await expect(page.getByText("결제일 미정 미결제액",{exact:false})).toContainText("₩60");
     await expect(row).toContainText("주말");
     await page.getByLabel("주말 이월").selectOption("next_business_day");
@@ -189,6 +197,7 @@ test("규칙·할부 회차 확정, 주말과 미정 금액, 배너 삭제 후 �
     await page.getByRole("link",{name:"월별 납부 일정"}).click();
     await chooseMonth();
     await row.getByRole("button").click();
+    await touch(page);
     await page.getByLabel("거래일").fill(due);
     const posting = (await (await request.get(base+"/commitments/postings?day="+due)).json())
       .find((p:{source_rule_id:number})=>p.source_rule_id===ruleId);
@@ -226,4 +235,18 @@ test("저장 응답이 불완전해도 초안과 요청 번호를 보존한다",
   await save.click();
   await expect(page.getByRole("button",{name:tag})).toHaveCount(1);
   expect(ids).toEqual([ids[0],ids[0]]);
+});
+
+test("포함 한도가 불명확한 할부는 직접 확정할 수 없다", async ({page}) => {
+  await page.route("**/api/commitments?*", route => route.fulfill({json:{
+    unpaid_total:"0", overdue_total:"0", unscheduled_settlement_total:"0", rows:[], cash:{},
+    candidates:[{status:"pending_duplicate", token:"hold", needs_projection_decision:true, options:[
+      {kind:"installment", key:"installment/17", source_id:"17", title:"가전", amount:"30", due_date:"2026-01-10"}
+    ]}]
+  }}));
+  await page.goto("/rules/commitments");
+  const group = page.locator("article").filter({hasText:"가전"});
+  await expect(group.getByRole("button")).toHaveCount(0);
+  await expect(group.getByRole("link", {name:"할부 관리"})).toHaveAttribute("href", "/installments");
+  await touch(page);
 });

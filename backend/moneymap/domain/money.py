@@ -11,7 +11,9 @@ Python int는 무한 정밀도라 오버플로 걱정 없음. 부동소수는 �
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field, field_validator
+from typing import Annotated
+
+from pydantic import BaseModel, BeforeValidator, Field, field_validator
 
 from moneymap.domain.errors import MixedCurrencyError
 
@@ -19,6 +21,16 @@ from moneymap.domain.errors import MixedCurrencyError
 MINOR_UNITS: dict[str, int] = {"KRW": 0, "USD": 2, "EUR": 2, "JPY": 0, "BHD": 3}
 
 DEFAULT_CURRENCY = "KRW"
+
+
+def parse_minor(value):
+    """Convert exact decimal input before strict validation of stored amounts."""
+    if isinstance(value, str) and value.isascii() and value.isdecimal() and len(value) <= 19:
+        return int(value)
+    return value
+
+
+PositiveMinor = Annotated[int, Field(strict=True, gt=0, lt=2**63), BeforeValidator(parse_minor)]
 
 
 class Money(BaseModel):

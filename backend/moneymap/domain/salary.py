@@ -6,6 +6,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .money import PositiveMinor
+
 
 def composition(items, actual: int | None) -> dict:
     # Only stored items are int64. Derived amounts remain exact Python integers.
@@ -35,14 +37,7 @@ class SalaryItem(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=100)
     kind: Literal["earning", "deduction"]
-    amount: int = Field(strict=True, gt=0, lt=2**63)
-
-    @field_validator("amount", mode="before")
-    @classmethod
-    def minor(cls, value):
-        if isinstance(value, str) and value.isascii() and value.isdecimal() and len(value) <= 19:
-            return int(value)
-        return value
+    amount: PositiveMinor
 
 
 class SalaryCommand(BaseModel):

@@ -351,3 +351,181 @@ def test_extreme_month_and_invalid_inputs(client):
     save(client, schedule(due_date="2026-02-29"), 422)
     assert client.get("/api/commitments?month=2026-13").status_code == 422
     assert client.get("/api/commitments?month=2026-01&weekend_rollover=invalid").status_code == 422
+
+
+def card_rule(client, accounts, amount=30, **changes):
+    command = dict(
+        description="카드 청구",
+        amount=amount,
+        from_account_id=accounts["cash"],
+        to_account_id=accounts["card"],
+        schedule="monthly:10",
+        start_date="2026-01-10",
+        end_date="2026-02-10",
+    )
+    command.update(changes)
+    response = client.post("/api/rules", json=command)
+    assert response.status_code == 201, response.text
+    return command
+
+
+def confirm(client, group):
+    return save(
+        client,
+        dict(
+            request_id=str(uuid4()),
+            version=0,
+            month="2026-01",
+            token=group["token"],
+            source_key=group["options"][0]["key"],
+        ),
+    )
+
+
+def decide(client, mode):
+    from test_installments import envelope, plans
+
+    plan = plans(client)[0]
+    response = client.put(
+        f"/api/installments/{plan['id']}",
+        json=envelope(client, projection_mode=mode, rule_signature=plan["current_rule_signature"]),
+    )
+    assert response.status_code == 200, response.text
+    return plan["installments"][0]["id"]
+
+
+@pytest.mark.parametrize(
+    "mode,bill,paid,expected",
+    [
+        ("included", 50, 0, "50"),
+        ("included", 30, 10, "30"),
+        ("separate", 30, 0, "60"),
+    ],
+)
+def test_bill_and_installment_use_saved_projection_decision(client, mode, bill, paid, expected):
+    from test_installments import allocate, purchase, setup, transaction
+
+    a = setup(client)
+    card_rule(client, a, bill)
+    purchase(client, a, date="2026-01-01", months=2, principal=60, first_due_date="2026-01-10")
+    row = decide(client, mode)
+    if paid:
+        txn = transaction(client, a["card"], a["cash"], paid, date="2026-01-08")
+        assert allocate(client, txn, [(row, paid)]).is_success
+    groups = report(client)["candidates"]
+    assert all(g["status"] == "available" for g in groups)
+    for group in groups:
+        confirm(client, group)
+    result = report(client)
+    assert result["unpaid_total"] == expected and not result["candidates"]
+
+
+def test_materialized_occurrence_uses_ledger_before_edited_rule(client, monkeypatch):
+    from test_actual_rule_editing import at, edit
+    from test_installments import setup
+
+    a = setup(client)
+    original = card_rule(client, a)
+    at(monkeypatch, "2026-01-20")
+    assert client.post("/api/materialize").json()["created"] == 1
+    (rule,) = client.get("/api/rules").json()
+    assert edit(client, rule, dict(original, amount=50, description="수정 청구")).is_success
+    (group,) = report(client)["candidates"]
+    (option,) = group["options"]
+    assert (option["amount"], option["title"]) == ("30", "카드 청구")
+    (future,) = report(client, month="2026-02")["candidates"]
+    assert future["options"][0]["amount"] == "50"
+    receipt = confirm(client, group)
+    (posting,) = client.get("/api/commitments/postings?day=2026-01-10").json()
+    save(
+        client,
+        dict(
+            **receipt,
+            request_id=str(uuid4()),
+            stage="payment",
+            allocated_amount="30",
+            **{k: posting[k] for k in ("transaction_id", "transaction_version", "posting_id")},
+        ),
+    )
+    assert report(client)["unpaid_total"] == "0"
+
+
+def test_confirm_long_title_and_edit_only_settlement_date(client):
+    from test_installments import setup
+
+    card_rule(client, setup(client), description="청" * 161)
+    (group,) = report(client)["candidates"]
+    receipt = confirm(client, group)
+    (row,) = report(client)["rows"]
+    assert row["title"] == "청" * 160
+    save(client, schedule(**receipt, title=row["title"], settlement_date="2026-01-20"))
+    assert report(client)["cash"] == {"2026-01-20": "30"}
+
+
+def test_schedule_requires_live_krw_outflow_account_on_create_and_edit(client):
+    bank = test_api.make_account(client, "통장", "asset")
+    archived = test_api.make_account(client, "보관 통장", "asset")
+    assert client.post(f"/api/accounts/{archived}/archive").is_success
+    group = client.post("/api/accounts", json=dict(name="그룹", type="asset", is_placeholder=True)).json()[
+        "id"
+    ]
+    with closing(connect(client.app.state.db_path)) as conn:
+        usd = conn.execute(
+            "INSERT INTO accounts(name,type,currency,position) VALUES ('외화','asset','USD',10)"
+        ).lastrowid
+        conn.commit()
+    receipt = save(client, schedule(account_id=bank))
+    for account in (usd, archived, group, 999999, test_api.opening_account_id(client)):
+        save(client, schedule(account_id=account), 400)
+        save(client, schedule(**receipt, account_id=account), 400)
+    (row,) = report(client)["rows"]
+    assert row["account_id"] == bank and row["version"] == 1
+
+
+def test_changed_bill_signature_holds_uncovered_installment(client):
+    from test_actual_rule_editing import edit
+    from test_installments import purchase, setup
+
+    a = setup(client)
+    command = card_rule(client, a, 50)
+    purchase(client, a, date="2026-01-01", months=2, principal=60, first_due_date="2026-01-10")
+    decide(client, "included")
+    (rule,) = client.get("/api/rules").json()
+    assert edit(client, rule, dict(command, amount=20)).is_success
+    groups = report(client)["candidates"]
+    (held,) = [g for g in groups if g["status"] == "pending_duplicate"]
+    assert held["options"][0]["kind"] == "installment" and held["needs_projection_decision"]
+    save(
+        client,
+        dict(
+            request_id=str(uuid4()),
+            version=0,
+            month="2026-01",
+            source_key=held["options"][0]["key"],
+            token=held["token"],
+        ),
+        409,
+    )
+    decide(client, "separate")
+    assert [g["status"] for g in report(client)["candidates"]] == ["available", "available"]
+
+
+def test_included_plans_share_historical_capacity_even_after_rule_increase(client, monkeypatch):
+    from test_actual_rule_editing import at, edit
+    from test_installments import purchase, setup
+
+    a = setup(client)
+    command = card_rule(client, a)
+    at(monkeypatch, "2026-01-20")
+    assert client.post("/api/materialize").json()["created"] == 1
+    (rule,) = client.get("/api/rules").json()
+    assert edit(client, rule, dict(command, amount=60)).is_success
+    for _ in range(2):
+        purchase(client, a, date="2026-01-01", months=2, principal=60, first_due_date="2026-01-10")
+        decide(client, "included")
+    groups = report(client)["candidates"]
+    assert sum(g["needs_projection_decision"] for g in groups) == 2
+    (bill,) = [g for g in groups if g["status"] == "available"]
+    assert bill["options"][0]["amount"] == "30"
+    (future,) = report(client, month="2026-02")["candidates"]
+    assert future["options"][0]["amount"] == "60"
