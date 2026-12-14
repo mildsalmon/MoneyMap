@@ -217,9 +217,15 @@ test("다른 탭의 변경을 덮어쓰지 않고 늦게 도착한 저장 응답
   await expect(page).toHaveURL(url => url.pathname === "/transactions", { timeout: 1000 });
 });
 
-test("390px 급여표 복귀와 집계 기준은 터치 높이가 44px 이상이다", async ({ page }) => {
+test("390px 급여표 진입·복귀와 집계 기준은 터치 높이가 44px 이상이다", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/transactions/salaries");
+  await page.goto("/transactions");
+  const entry = page.getByRole("link", { name: "월별 급여표", exact: true });
+  await expect(entry).toBeVisible();
+  const height = (await entry.boundingBox())!.height;
+  console.log("390px 월별 급여표 진입 링크 높이", height);
+  expect(height).toBeGreaterThanOrEqual(44);
+  await entry.click();
   for (const link of [page.getByRole("link", { name: "거래 내역으로" }), page.getByLabel("집계 기준")]) {
     await expect(link).toBeVisible();
     const height = (await link.boundingBox())!.height;

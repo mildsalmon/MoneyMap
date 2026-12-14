@@ -186,7 +186,7 @@ function HistorySession({ readOnly, gen, refresh, showToast, accounts, tags, tag
   const presets: [HistoryPreset, string][] = [["recent", "최근 한 달"], ["this-month", "이번 달"], ["last-month", "지난달"]];
   return <div className="history-page">
     <h1 id="history-title" tabIndex={-1}>거래 내역</h1>
-    {!readOnly && <Link to={salaryLink()}>월별 급여표</Link>}
+    {!readOnly && <Link className="history-salary-link" to={salaryLink()}>월별 급여표</Link>}
     {readOnly && <Link to={{ pathname: "/transactions", search: location.search }}>일반 거래 내역에서 정정하기</Link>}
     <div className="history-presets" aria-label="빠른 기간 선택">{presets.map(([value, label]) => {
       const dates = historyPreset(value);
