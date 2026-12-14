@@ -382,6 +382,29 @@ def confirm(client, group):
     )
 
 
+@pytest.mark.parametrize("first", [0, 1])
+def test_confirming_equal_bill_pairs_preserves_the_other_pair_in_either_order(client, first):
+    from test_installments import purchase, setup
+
+    a = setup(client)
+    for number in (1, 2):
+        card_rule(client, a, 30, description=f"청구 {number}")
+        purchase(client, a, date="2026-01-01", months=2, principal=60, first_due_date="2026-01-10")
+
+    groups = report(client)["candidates"]
+    assert len(groups) == 2
+    for group in groups:
+        assert group["status"] == "pending_duplicate" and not group["needs_projection_decision"]
+        assert {option["kind"] for option in group["options"]} == {"recurring_rule", "installment"}
+    confirm(client, groups[first])
+    remaining = report(client)
+    assert remaining["unpaid_total"] == "30"
+    assert remaining["candidates"] == [groups[1 - first]]
+    confirm(client, groups[1 - first])
+    result = report(client)
+    assert result["unpaid_total"] == "60" and not result["candidates"]
+
+
 def decide(client, mode):
     from test_installments import envelope, plans
 

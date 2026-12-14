@@ -198,7 +198,7 @@ def candidates(conn, month):
         can_decide = needs_review or bool(plan["conflicting_rules"])
         for row in plan["installments"]:
             day, amount = row["due_date"], row["unpaid_total"]
-            if day[:7] != month or not amount or cash not in accounts:
+            if day[:7] != month or not amount or cash not in accounts or f"installment/{row['id']}" in used:
                 continue
             pair = day, cash, card
             policy = "match"
