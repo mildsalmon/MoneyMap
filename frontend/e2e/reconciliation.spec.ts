@@ -193,6 +193,10 @@ test("대사 내역 새 탭에서 재조회·새로고침·취소까지 기한�
     expect(await generated()).toBe(0);
     expect(writes).toBe(0);
     await page.getByRole("button", { name: "거래 내역", exact: true }).click();
+    await expect(page.getByRole("link", { name: "월별 급여표" })).toBeVisible();
+    expect(await generated()).toBe(0);
+    expect(writes).toBe(0);
+    await page.getByRole("button", { name: "계정·개시잔액", exact: true }).click();
     await expect(page.locator(".banner.info")).toContainText(description);
     expect(await generated()).toBe(1);
     expect(writes).toBe(1);

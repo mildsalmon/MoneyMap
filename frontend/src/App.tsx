@@ -8,6 +8,7 @@ import { Statistics } from "./views/Statistics";
 import { TxnInput } from "./views/TxnInput";
 import { TxnEdit } from "./views/TxnEdit";
 import { History, useHistoryDeletion } from "./views/History";
+import { Salaries } from "./views/Salaries";
 import { Reconciliation } from "./views/Reconciliation";
 import { Accounts } from "./views/Accounts";
 import { FxLedger } from "./views/FxLedger";
@@ -42,7 +43,9 @@ export function App() {
   const paths: Record<View, string> = { dashboard: "/", statistics: "/statistics", flow: "/money-flow", input: "/transactions/new", history: "/transactions", accounts: "/accounts", rules: "/rules", scenarios: "/scenarios", fx: "/fx", installments: "/installments" };
   const onReconciliation = useMatch("/accounts/reconciliation/*") !== null;
   const onFlow = useMatch("/money-flow/*") !== null;
-  const view = onFlow ? "flow" : onReconciliation ? "accounts" : location.pathname.startsWith("/scenarios") ? "scenarios" : /^\/transactions\/\d+\/edit$/.test(location.pathname) ? "history" : (Object.keys(paths) as View[]).find(key => paths[key] === location.pathname);
+  const onHistory = useMatch("/transactions") !== null;
+  const onSalaries = useMatch("/transactions/salaries") !== null;
+  const view = onFlow ? "flow" : onReconciliation ? "accounts" : location.pathname.startsWith("/scenarios") ? "scenarios" : onHistory || onSalaries || /^\/transactions\/\d+\/edit$/.test(location.pathname) ? "history" : (Object.keys(paths) as View[]).find(key => paths[key] === location.pathname);
   const setView = (next: View) => navigate(paths[next]);
   const [online, setOnline] = useState(true);
   const [status, setStatus] = useState<Awaited<ReturnType<typeof api.status>> | null>(null);
@@ -62,7 +65,7 @@ export function App() {
   }, []);
 
   const onStatistics = useMatch("/statistics") !== null;
-  const readOnlyEntry = onFlow || onStatistics || onReconciliation || view === "fx";
+  const readOnlyEntry = onHistory || onSalaries || onFlow || onStatistics || onReconciliation || view === "fx";
   const didMaterialize = useRef(false);
   useEffect(() => {
     if (didMaterialize.current) return;
@@ -162,6 +165,7 @@ export function App() {
           <Route path="/money-flow" element={<MoneyFlow gen={gen} />} />
           <Route path="/statistics" element={<Statistics {...viewProps} />} />
           <Route path="/money-flow/history" element={<History {...viewProps} deletion={historyDeletion} readOnly />} />
+          <Route path="/transactions/salaries" element={<Salaries />} />
           <Route path="/transactions/new" element={<TxnInput {...viewProps} />} />
           <Route path="/transactions/:id/edit" element={<TxnEdit {...viewProps} />} />
           <Route path="/transactions" element={<History {...viewProps} deletion={historyDeletion} />} />

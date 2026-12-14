@@ -38,7 +38,6 @@ async function account(request: APIRequestContext, type = "asset") {
 }
 async function openHistory(page: Page, pageNumber = 1) {
   await page.goto(`/transactions?start=2026-01-01&end=2026-12-31&tag=데이트&page=${pageNumber}`);
-  // Startup materialization refreshes history and replaces its initial rows.
   await expect(page.locator(".side .health")).not.toContainText("상태 확인 중…");
 }
 async function realTransaction(request: APIRequestContext) {
@@ -293,20 +292,20 @@ test("saved edit restores actual long-list scroll and focus", async ({ page }) =
   await expect.poll(() => page.locator(".main").evaluate(e => e.scrollTop)).toBe(scroll);
 });
 
-test("history setup waits for startup refresh before exposing rows to scroll tests", async ({ page }) => {
+test("delayed startup status preserves history rows and edit targets", async ({ page }) => {
   await mockEditor(page, makeDetail(), false);
-  let startup: Route | undefined;
-  await page.route("**/api/materialize", route => { startup = route; });
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/status", async route => { await gate; await route.continue(); });
   let ready = false;
   const opening = openHistory(page).then(() => { ready = true; });
   const button = page.locator("#edit-transaction-71");
   await expect(button).toBeVisible();
-  await expect.poll(() => !!startup).toBe(true);
   const initialButton = await button.elementHandle();
   const readyBeforeRefresh = ready;
-  await startup!.fulfill({ json: { created: 0, transactions: [] } });
+  release();
   await opening;
-  await expect.poll(() => initialButton!.evaluate(element => element.isConnected)).toBe(false);
+  expect(await initialButton!.evaluate(element => element.isConnected)).toBe(true);
   await expect(button).toBeVisible();
   expect(readyBeforeRefresh).toBe(false);
   await button.scrollIntoViewIfNeeded();

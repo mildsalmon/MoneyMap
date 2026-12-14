@@ -58,7 +58,7 @@ function HistorySession({ readOnly, gen, refresh, showToast, accounts, tags, tag
   const pending = !!applied && !ready && !error;
   const dirty = !!applied && criteriaKey(draft) !== criteriaKey(applied);
   const tagOptions = [...new Set([...(tags.data ?? tagCache), ...(draft.tag ? [draft.tag] : [])])];
-  const names = useMemo(() => new Map(accounts.data?.map(a => [a.id, a.name])), [accounts.data]);
+  const byId = useMemo(() => new Map(accounts.data?.map(a => [a.id, a])), [accounts.data]);
   const selectedAccounts = useMemo(() => applied?.accountId ? new Set(applied.accountScope === "direct"
     ? [Number(applied.accountId)] : withDescendants(accounts.data ?? [], Number(applied.accountId))) : null,
   [applied?.accountId, applied?.accountScope, accounts.data]);
@@ -149,7 +149,7 @@ function HistorySession({ readOnly, gen, refresh, showToast, accounts, tags, tag
   const flow = (t: Txn) => {
     const side = (positive: boolean) => t.postings.filter(p => positive ? p.amount.amount > 0 : p.amount.amount < 0)
       .map((p, index) => <Fragment key={index}>{index > 0 && "+"}<AccountHistoryLink pathname={location.pathname} accountId={p.account_id}
-        start={applied!.start} end={applied!.end} tag={applied!.tag} includeChildren={false}>{names.get(p.account_id) ?? `#${p.account_id}`}</AccountHistoryLink></Fragment>);
+        start={applied!.start} end={applied!.end} tag={applied!.tag} includeChildren={false}>{byId.get(p.account_id)?.name ?? `#${p.account_id}`}</AccountHistoryLink></Fragment>);
     return <>{side(false)} → {side(true)}</>;
   };
   const amount = (t: Txn) => {
@@ -173,10 +173,20 @@ function HistorySession({ readOnly, gen, refresh, showToast, accounts, tags, tag
     const multiplier = type === "liability" || type === "income" || type === "equity" ? -1 : 1;
     return t.balance_after?.length ? t.balance_after.map(b => <div key={b.currency}>{fmtMoney(BigInt(b.amount) * BigInt(multiplier), b.currency)}</div>) : "—";
   };
+  function canLinkSalary(t: Txn) {
+    return !readOnly && !t.fx_id && !t.postings.some(p => byId.get(p.account_id)?.is_system)
+      && t.postings.some(p => p.amount.amount > 0 && p.amount.currency === "KRW" && byId.get(p.account_id)?.type === "asset");
+  }
+  const salaryLink = (id?: number) => {
+    const params = new URLSearchParams(location.search);
+    if (id) params.set("transaction_id", String(id));
+    return "/transactions/salaries?" + params;
+  };
   const savedElsewhere = ready && Number.isSafeInteger(location.state?.savedId) && !page.items.some(t => t.id === location.state.savedId);
   const presets: [HistoryPreset, string][] = [["recent", "최근 한 달"], ["this-month", "이번 달"], ["last-month", "지난달"]];
   return <div className="history-page">
     <h1 id="history-title" tabIndex={-1}>거래 내역</h1>
+    {!readOnly && <Link to={salaryLink()}>월별 급여표</Link>}
     {readOnly && <Link to={{ pathname: "/transactions", search: location.search }}>일반 거래 내역에서 정정하기</Link>}
     <div className="history-presets" aria-label="빠른 기간 선택">{presets.map(([value, label]) => {
       const dates = historyPreset(value);
@@ -224,6 +234,8 @@ function HistorySession({ readOnly, gen, refresh, showToast, accounts, tags, tag
           : <><div className="table-scroll history-scroll" ref={scrollRef} role="region" aria-label="거래 표, 가로 스크롤 가능" tabIndex={0}>
             <table className="ledger"><thead><tr><th>날짜</th><th>내역</th><th className="num">{selectedAccounts ? "계정 변동액" : "금액"}</th>{selectedAccounts && <th className="num">거래 후 잔고</th>}<th>흐름</th>{!readOnly && <th>작업</th>}</tr></thead><tbody>
               {page.items.map(t => <tr key={t.id}><td className="history-date">{t.date}</td><td className="history-description">{t.description || "—"} {t.source_rule_id && <span className="badge auto">자동</span>} {(t.tags ?? []).map(tag => <span className="badge tag" key={tag}>{tag}</span>)}
+                {canLinkSalary(t)
+                  && <> <Link to={salaryLink(t.id)}>급여 연결</Link></>}
                 {t.memo && <details className="transaction-memo"><summary>메모 보기</summary><p>{t.memo}</p></details>}</td>
                 <td className="num history-amount">{amount(t)}</td>{selectedAccounts && <td className="num history-balance">{balanceAfter(t)}</td>}<td className="history-flow">{flow(t)}</td>
                 {!readOnly && <td className="history-actions">{t.fx_id ? <Link to={`/fx?day=${t.date}#fx-${t.fx_id}`}>환전 #{t.fx_id} 보기</Link> : <><button id={`edit-transaction-${t.id}`} className="btn sm secondary" disabled={deleting !== null} onClick={() => edit(t.id)}>수정</button>{" "}<button className="btn sm danger" disabled={deleting !== null || Object.hasOwn(uncertainDeletes, t.id)} onClick={() => void remove(t)}>삭제</button></>}</td>}</tr>)}
