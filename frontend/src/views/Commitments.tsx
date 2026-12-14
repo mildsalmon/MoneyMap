@@ -193,7 +193,8 @@ export function Commitments({ gen }: { gen: number }) {
           {data.candidates.map(group => <article key={group.token}>
             {group.needs_projection_decision
               ? <p>중복 보류 · <Link to="/installments">할부 관리</Link>에서 카드 청구액에 포함할지 확인하세요.</p>
-              : group.status === "pending_duplicate" && <p>중복 보류 · 하나만 선택하세요.</p>}
+              : group.status === "pending_duplicate" && <p>중복 보류 · {group.options.length > 1
+                ? "하나만 선택하세요." : "기존 청구와 별도인 경우에만 확정하세요."}</p>}
             {group.options.map(o => {
               const label = `${sources[o.kind]} #${o.source_id} · ${o.due_date} · ${o.title} · ${won(o.amount)}`;
               return group.needs_projection_decision ? <p key={o.key}>{label}</p> :

@@ -250,3 +250,50 @@ test("포함 한도가 불명확한 할부는 직접 확정할 수 없다", asyn
   await expect(group.getByRole("link", {name:"할부 관리"})).toHaveAttribute("href", "/installments");
   await touch(page);
 });
+
+test("규칙 기간 이동 후 과거 카드 청구와 할부를 월별 화면에서 직접 확정한다", async ({page, request}, info) => {
+  const {tag, cash, card, expense} = await sample(request);
+  const year = 2002 + info.repeatEachIndex;
+  const month = year + "-01";
+  const envelope = async () => ({
+    request_id: crypto.randomUUID(),
+    expected_revision: (await (await request.get(base + "/installments")).json()).revision,
+  });
+  const plan = await request.post(base + "/installments", {data: {
+    ...await envelope(), date: month + "-01", description: tag, debit_account_id: expense,
+    card_account_id: card, cash_account_id: cash, principal: 60, months: 2, first_due_date: month + "-10",
+  }});
+  expect(plan.status()).toBe(201);
+  const {id: planId, purchase_id} = await plan.json();
+  const body = {description: tag, from_account_id: cash, to_account_id: card,
+    amount: 50, schedule: "monthly:10", start_date: month + "-10", end_date: year + "-02-10"};
+  const created = await request.post(base + "/rules", {data: body});
+  expect(created.status()).toBe(201);
+  const {id} = await created.json();
+  const generated = (await (await request.post(base + "/materialize")).json()).transactions
+    .filter((t: {description: string}) => t.description === tag);
+  try {
+    expect(generated).toHaveLength(2);
+    const rule = (await (await request.get(base + "/rules")).json()).find((r: {id: number}) => r.id === id);
+    const moved = await request.put(base + "/rules/" + id, {headers: {"If-Match": rule.edit_token},
+      data: {...body, start_date: year + "-03-10", end_date: year + "-04-10"}});
+    expect(moved.ok()).toBeTruthy();
+    await page.goto("/rules/commitments");
+    await page.getByLabel("조회 월").fill(month);
+    const group = page.locator("article").filter({hasText: tag}).filter({hasText: "중복 보류"});
+    await expect(group.getByRole("link", {name:"할부 관리"})).toHaveCount(0);
+    await expect(group.getByRole("button", {name:/할부/})).toBeVisible();
+    await group.getByRole("button", {name:/반복 규칙/}).click();
+    const row = page.locator("[data-commitment]").filter({hasText: tag});
+    await expect(row).toContainText("미납 ₩50");
+    await page.reload();
+    await page.getByLabel("조회 월").fill(month);
+    await expect(row).toHaveCount(1);
+    await expect(page.getByRole("button", {name: new RegExp(tag + ".*확정")})).toHaveCount(0);
+  } finally {
+    for (const tx of generated) await request.delete(base + "/transactions/" + tx.id);
+    await request.delete(base + "/rules/" + id);
+    await request.delete(base + "/installments/" + planId, {data: await envelope()});
+    await request.delete(base + "/transactions/" + purchase_id);
+  }
+});

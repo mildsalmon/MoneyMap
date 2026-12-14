@@ -529,3 +529,171 @@ def test_included_plans_share_historical_capacity_even_after_rule_increase(clien
     assert bill["options"][0]["amount"] == "30"
     (future,) = report(client, month="2026-02")["candidates"]
     assert future["options"][0]["amount"] == "60"
+
+
+@pytest.mark.parametrize("change", ["amount", "day", "account", "card"])
+def test_included_capacity_uses_frozen_occurrence(client, change):
+    from test_actual_rule_editing import edit
+    from test_installments import purchase, setup
+
+    a = setup(client)
+    original = card_rule(client, a, 10 if change == "amount" else 50)
+    (group,) = report(client)["candidates"]
+    receipt = confirm(client, group)
+    if change in ("day", "account"):
+        save(
+            client,
+            schedule(
+                **receipt,
+                amount="50",
+                due_date="2026-01-11" if change == "day" else "2026-01-10",
+                account_id=a["cash"]
+                if change == "day"
+                else test_api.make_account(client, "다른 통장", "asset"),
+            ),
+        )
+    if change == "card":
+        a["card"] = test_api.make_account(client, "다른 카드", "liability")
+    (rule,) = client.get("/api/rules").json()
+    assert edit(client, rule, dict(original, amount=50, to_account_id=a["card"])).is_success
+    purchase(client, a, date="2026-01-01", months=2, principal=60, first_due_date="2026-01-10")
+    decide(client, "included")
+    result = report(client)
+    assert result["unpaid_total"] == ("10" if change == "amount" else "50")
+    (held,) = result["candidates"]
+    assert held["status"] == "pending_duplicate" and held["options"][0]["amount"] == "30"
+    decide(client, "separate")
+    (group,) = report(client)["candidates"]
+    confirm(client, group)
+    assert report(client)["unpaid_total"] == ("40" if change == "amount" else "80")
+
+
+@pytest.mark.parametrize("split_debit,archive_second", [(False, False), (True, False), (False, True)])
+def test_split_materialized_transaction_counts_each_outflow_once(
+    client, monkeypatch, split_debit, archive_second
+):
+    from test_actual_rule_editing import at
+    from test_installments import setup
+
+    a = setup(client)
+    card_rule(client, a)
+    at(monkeypatch, "2026-01-20")
+    (generated,) = client.post("/api/materialize").json()["transactions"]
+    tx = detail(client, generated["id"])
+    command = body(tx)
+    legs = command["postings"]
+    next(p for p in legs if p["amount"] < 0)["amount"] = -10
+    second = test_api.make_account(client, "두 번째 통장", "asset")
+    legs.append(dict(account_id=second, amount=-20))
+    if split_debit:
+        next(p for p in legs if p["amount"] > 0)["amount"] = 15
+        legs.append(dict(account_id=a["expense"], amount=15))
+    assert put(client, tx, command).is_success
+    if archive_second:
+        assert client.post(f"/api/accounts/{second}/archive").is_success
+    (group,) = report(client)["candidates"]
+    (option,) = group["options"]
+    assert option["amount"] == "30" and option["account_id"] is None
+    assert option["to_account_id"] == (None if split_debit else a["card"])
+    confirm(client, group)
+    result = report(client)
+    assert result["unpaid_total"] == "30" and not result["candidates"]
+
+
+def test_archived_schedule_account_can_be_retained_but_not_reassigned(client):
+    from test_installments import setup
+
+    a = setup(client)
+    card_rule(client, a)
+    (rule,) = client.get("/api/rules").json()
+    (group,) = report(client)["candidates"]
+    receipt = confirm(client, group)
+    assert client.delete(f"/api/rules/{rule['id']}").is_success
+    other = test_api.make_account(client, "보관한 다른 통장", "asset")
+    for account in (a["cash"], other):
+        assert client.post(f"/api/accounts/{account}/archive").is_success
+    receipt = save(
+        client, schedule(**receipt, title="카드 청구", account_id=a["cash"], settlement_date="2026-01-21")
+    )
+    save(client, schedule(**receipt, account_id=other), 400)
+    result = report(client)
+    assert result["cash"] == {"2026-01-21": "30"} and result["rows"][0]["account_id"] == a["cash"]
+
+
+@pytest.mark.parametrize("chosen,expected", [("recurring_rule", "50"), ("installment", "30")])
+def test_historical_bill_after_rule_move_can_be_resolved_locally(client, monkeypatch, chosen, expected):
+    from test_actual_rule_editing import at, edit
+    from test_installments import plans, purchase, setup
+
+    a = setup(client)
+    command = card_rule(client, a, 50)
+    purchase(client, a, date="2026-01-01", months=2, principal=60, first_due_date="2026-01-10")
+    at(monkeypatch, "2026-02-28")
+    assert client.post("/api/materialize").json()["created"] == 2
+    (rule,) = client.get("/api/rules").json()
+    assert edit(client, rule, dict(command, start_date="2026-03-10", end_date="2026-04-10")).is_success
+    (plan,) = plans(client)
+    assert not plan["needs_projection_decision"] and not plan["conflicting_rules"]
+    (group,) = report(client)["candidates"]
+    assert group["status"] == "pending_duplicate" and not group["needs_projection_decision"]
+    option = next(o for o in group["options"] if o["kind"] == chosen)
+    save(
+        client,
+        dict(
+            request_id=str(uuid4()),
+            version=0,
+            month="2026-01",
+            source_key=option["key"],
+            token=group["token"],
+        ),
+    )
+    result = report(client)
+    assert result["unpaid_total"] == expected and not result["candidates"]
+
+
+def test_separate_bill_moved_one_day_requires_new_decision(client):
+    from test_actual_rule_editing import edit
+    from test_installments import plans, purchase, setup
+
+    a = setup(client)
+    command = card_rule(client, a, 50)
+    purchase(client, a, date="2026-01-01", months=2, principal=60, first_due_date="2026-01-10")
+    decide(client, "separate")
+    (rule,) = client.get("/api/rules").json()
+    assert edit(client, rule, dict(command, schedule="monthly:11")).is_success
+    assert plans(client)[0]["needs_projection_decision"]
+    groups = report(client)["candidates"]
+    (held,) = [g for g in groups if g["status"] == "pending_duplicate"]
+    assert held["needs_projection_decision"] and held["options"][0]["kind"] == "installment"
+    save(
+        client,
+        dict(
+            request_id=str(uuid4()),
+            version=0,
+            month="2026-01",
+            source_key=held["options"][0]["key"],
+            token=held["token"],
+        ),
+        409,
+    )
+    decide(client, "separate")
+    assert [g["status"] for g in report(client)["candidates"]] == ["available", "available"]
+
+
+def test_historical_bill_already_confirmed_can_be_reviewed_without_installment_actions(client, monkeypatch):
+    from test_actual_rule_editing import at, edit
+    from test_installments import purchase, setup
+
+    a = setup(client)
+    command = card_rule(client, a, 50)
+    at(monkeypatch, "2026-02-28")
+    assert client.post("/api/materialize").json()["created"] == 2
+    (group,) = report(client)["candidates"]
+    confirm(client, group)
+    (rule,) = client.get("/api/rules").json()
+    assert edit(client, rule, dict(command, start_date="2026-03-10", end_date="2026-04-10")).is_success
+    purchase(client, a, date="2026-01-01", months=2, principal=60, first_due_date="2026-01-10")
+    (remaining,) = report(client)["candidates"]
+    assert remaining["status"] == "pending_duplicate" and not remaining["needs_projection_decision"]
+    confirm(client, remaining)
+    assert report(client)["unpaid_total"] == "80"

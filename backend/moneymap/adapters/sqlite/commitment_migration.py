@@ -27,6 +27,7 @@ CREATE TABLE commitment_sources (
  rule_id INTEGER REFERENCES recurring_rules(id) ON DELETE CASCADE,
  installment_id INTEGER REFERENCES installments(id) ON DELETE CASCADE,
  planned_id INTEGER REFERENCES transactions(id) ON DELETE CASCADE,
+ to_account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
  commitment_id INTEGER NOT NULL REFERENCES commitments(id)
 );
 CREATE TABLE commitment_allocations (

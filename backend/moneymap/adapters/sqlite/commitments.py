@@ -114,9 +114,13 @@ def _allocate(conn, command: Allocation):
 
 
 def _schedule(conn, command: Schedule):
-    if command.account_id is not None and not conn.execute(
-        OUTFLOW_ACCOUNTS + " AND a.id=?", (command.account_id,)
-    ).fetchone():
+    if (
+        command.account_id is not None
+        and not conn.execute(
+            OUTFLOW_ACCOUNTS + " AND a.id=:account_id",
+            {"account_id": command.account_id, "retained_id": command.id},
+        ).fetchone()
+    ):
         raise DomainValidationError("사용 중인 원화 자산·부채 말단 계정을 선택하세요")
     values = (
         command.title,
