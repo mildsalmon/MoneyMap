@@ -8,7 +8,6 @@ from uuid import uuid4
 import pytest
 
 from moneymap.adapters.sqlite import connect, database, init_db
-from moneymap.domain.errors import DomainValidationError
 from moneymap.domain.salary import composition, monthly
 from test_api import client, make_account, make_opening_balance
 from test_transaction_edit import body, detail, put
@@ -159,16 +158,31 @@ def test_only_actual_deposit_candidates_and_invalid_inputs(client, deposit):
     assert not report(client)["rows"]
 
 
-def test_overflow_rolls_back_replacement_and_receipt(client, deposit):
+def test_large_derived_difference_does_not_block_reads_or_writes(client, deposit):
+    tx = deposit()
+    deduction = dict(name="공제", kind="deduction", amount="9223372036854775707")
+    save(client, statement(tx, items=[deduction]))
+    edit = body(tx)
+    for posting in edit["postings"]:
+        posting["amount"] = 101 if posting["amount"] > 0 else -101
+    assert put(client, tx, edit).status_code == 200
+    for axis in ("pay_month", "deposit_month"):
+        row, = report(client, "?axis=" + axis)["rows"]
+        assert row["difference"] == "9223372036854775808"
+    save(client, statement(deposit(10)))
+    assert report(client)["months"][0]["actual"] == "111"
+
+
+def test_individual_amount_limit_does_not_cap_totals(client, deposit):
     tx = deposit()
     receipt = save(client, statement(tx))
     before = report(client)
     huge = dict(name="지급", kind="earning", amount=str(2**63-1))
-    update = statement(tx, items=[huge, huge], **receipt)
-    save(client, update, 400)
+    update = statement(tx, items=[dict(huge, amount=str(2**63))], **receipt)
+    save(client, update, 422)
     assert report(client) == before
-    save(client, dict(update, items=[huge]))
-    assert report(client)["rows"][0]["net"] == "9223372036854775807"
+    save(client, dict(update, items=[huge, huge]))
+    assert report(client)["rows"][0]["net"] == "18446744073709551614"
 
 
 def test_replaced_posting_with_identical_amount_is_not_relinked(client, deposit):
@@ -214,8 +228,9 @@ def test_forecast_and_opening_are_not_deposits(client, deposit):
 def test_month_gap_and_overflow():
     rows = [dict(pay_month="2025-12", actual="90"), dict(pay_month="2026-02", actual=str(2**63-1))]
     assert monthly(rows, "pay_month")[0]["delta"] is None
-    with pytest.raises(DomainValidationError):
-        monthly(rows + [dict(pay_month="2026-02", actual="1")], "pay_month")
+    result = monthly(rows + [dict(pay_month="2026-02", actual="100"),
+                             dict(pay_month="2026-01", actual="1")], "pay_month")
+    assert result[0] == dict(month="2026-02", actual="9223372036854775907", delta="9223372036854775906")
 
 
 def test_concurrent_duplicate_and_competing_edits(client, deposit):

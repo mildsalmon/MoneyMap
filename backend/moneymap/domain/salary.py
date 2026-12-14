@@ -6,21 +6,14 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .errors import DomainValidationError
-
-
-def checked(value: int) -> int:
-    if not -(2**63) <= value < 2**63:
-        raise DomainValidationError("급여 합계가 저장 가능한 정수 범위를 넘습니다")
-    return value
-
 
 def composition(items, actual: int | None) -> dict:
-    earnings = checked(sum(i["amount"] for i in items if i["kind"] == "earning"))
-    deductions = checked(sum(i["amount"] for i in items if i["kind"] == "deduction"))
+    # Only stored items are int64. Derived amounts remain exact Python integers.
+    earnings = sum(i["amount"] for i in items if i["kind"] == "earning")
+    deductions = sum(i["amount"] for i in items if i["kind"] == "deduction")
     net = earnings - deductions
     return dict(earnings=str(earnings), deductions=str(deductions), net=str(net),
-                difference=None if actual is None else str(checked(actual - net)))
+                difference=None if actual is None else str(actual - net))
 
 
 def monthly(rows, axis: str) -> list[dict]:
@@ -28,7 +21,7 @@ def monthly(rows, axis: str) -> list[dict]:
     for row in rows:
         if row["actual"] is not None:
             month = row[axis]
-            totals[month] = checked(totals[month] + int(row["actual"]))
+            totals[month] += int(row["actual"])
     result = []
     for month, amount in sorted(totals.items(), reverse=True):
         first = date.fromisoformat(month + "-01")

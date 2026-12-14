@@ -3,16 +3,17 @@ from collections import defaultdict
 
 from moneymap.domain.errors import DomainConflictError, DomainValidationError
 from moneymap.domain.salary import SalaryCommand, composition, monthly
+from moneymap.domain.scenario import ACTUAL_SCENARIO_ID
 from .common import _account_write
 
 
 # Start with the selected postings. Otherwise SQLite can materialize every
 # actual transaction before joining the much smaller statement list.
-DEPOSITS = """
+DEPOSITS = f"""
     SELECT p.id AS posting_id,t.id AS transaction_id,t.edit_version AS transaction_version,
            t.date,t.description,a.name AS account,p.amount
     FROM postings p CROSS JOIN transactions t ON t.id=p.txn_id JOIN accounts a ON a.id=p.account_id
-    WHERE t.posted=1 AND t.scenario_id=1 AND p.amount>0 AND typeof(p.amount)='integer'
+    WHERE t.posted=1 AND t.scenario_id={ACTUAL_SCENARIO_ID} AND p.amount>0 AND typeof(p.amount)='integer'
       AND a.type='asset' AND a.is_system=0 AND p.currency='KRW' AND a.currency=p.currency
       AND NOT EXISTS (SELECT 1 FROM postings other JOIN accounts b ON b.id=other.account_id
                       WHERE other.txn_id=t.id AND b.is_system=1)
@@ -85,9 +86,6 @@ def save_salary(conn, command: SalaryCommand):
             conn.execute("DELETE FROM salary_items WHERE salary_id=?", (salary_id,))
         conn.executemany("INSERT INTO salary_items VALUES(?,?,?,?,?)", (
             (salary_id, n, item.name, item.kind, item.amount) for n, item in enumerate(command.items)))
-        # An overflow on either axis must roll back the entire command.
-        report = salary_report(conn, "pay_month")
-        monthly(report["rows"], "deposit_month")
         version = command.version + 1
         conn.execute("INSERT INTO salary_requests VALUES(?,?,?,?)", (key, digest, salary_id, version))
         return dict(id=salary_id, version=version)

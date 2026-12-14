@@ -8,5 +8,6 @@
 .salary-item { display: grid; grid-template-columns: auto 2fr 1fr auto; gap: 8px; margin-bottom: 12px; }
 .salary .num { white-space: nowrap; }
 @media (max-width: 600px) {
+  .salary a { display: inline-flex; align-items: center; min-height: 44px; }
   .salary-item { grid-template-columns: 1fr 1fr; }
 }

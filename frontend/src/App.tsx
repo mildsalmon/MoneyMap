@@ -165,7 +165,7 @@ export function App() {
           <Route path="/money-flow" element={<MoneyFlow gen={gen} />} />
           <Route path="/statistics" element={<Statistics {...viewProps} />} />
           <Route path="/money-flow/history" element={<History {...viewProps} deletion={historyDeletion} readOnly />} />
-          <Route path="/transactions/salaries" element={<Salaries />} />
+          <Route path="/transactions/salaries" element={<Salaries gen={gen} />} />
           <Route path="/transactions/new" element={<TxnInput {...viewProps} />} />
           <Route path="/transactions/:id/edit" element={<TxnEdit {...viewProps} />} />
           <Route path="/transactions" element={<History {...viewProps} deletion={historyDeletion} />} />
