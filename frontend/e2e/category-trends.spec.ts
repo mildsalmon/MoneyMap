@@ -113,6 +113,42 @@ test("기간 끝과 상위 분류가 공통 필터를 따르고 좁은 화면에
   await expect(page.getByRole("button", { name: "기간별 수지" })).toHaveAttribute("aria-pressed", "true");
 });
 
+test("두 그래프에서 현재 보이는 분류만 모두 선택하거나 해제한다", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const chart = await openTrends(page);
+  const all = chart.getByRole("button", { name: "모두 선택" });
+  const clear = chart.getByRole("button", { name: "모두 해제" });
+  const columns = chart.locator("thead th.num");
+  await all.click();
+  await expect(columns).toHaveCount(4);
+  await expect(all).toBeDisabled();
+  await chart.getByRole("checkbox", { name: "도서" }).uncheck();
+  await expect(columns).toHaveCount(3);
+  await page.getByRole("button", { name: "전년 동월 비교" }).click();
+  await clear.click();
+  await expect(chart.getByText("비교할 분류를 선택하세요.")).toBeVisible();
+  await expect(clear).toBeDisabled();
+  await page.getByLabel("세금 제외").check();
+  await all.click();
+  await expect(columns).toHaveCount(3);
+  await expect(chart.getByRole("columnheader", { name: "세금" })).toHaveCount(0);
+  await page.getByLabel("세금 제외").uncheck();
+  await expect(chart.getByRole("checkbox", { name: "세금" })).not.toBeChecked();
+  await all.click();
+  await expect(columns).toHaveCount(4);
+  await chart.getByRole("button", { name: "상위 3개" }).click();
+  await expect(columns).toHaveCount(3);
+  await chart.getByLabel("세부 분류").selectOption("2");
+  await clear.click();
+  await all.click();
+  await expect(columns).toHaveText(["식료품", "외식"]);
+  await chart.getByLabel("수입 또는 지출").selectOption("income");
+  await clear.click();
+  await all.click();
+  await expect(columns).toHaveText(["급여"]);
+  expect(await page.locator(".main").evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy();
+});
+
 test("큰 금액의 3개월 평균도 원 단위로 반올림한다", () => {
   for (const amount of [9007199254740993n, -9007199254740993n]) {
     const entries = ["2025-12", "2026-01", "2026-02"].map(m => {
