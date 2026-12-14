@@ -22,6 +22,7 @@ interface Props {
   originals?: OriginalRows; disabled?: boolean; opening?: boolean; systemAccountId?: number | null;
   tags: string[]; saveLabel?: string; saveHint?: string;
   recall?: ReactNode; accountStatus?: ReactNode; extraActions?: ReactNode; feedback?: ReactNode; footer?: ReactNode;
+  /** Creation shares the memo Tab target with post-save focus. */
   amountRef?: RefObject<HTMLInputElement | null>;
   onComposingChange?: (value: boolean) => void;
 }
@@ -31,9 +32,7 @@ interface Props {
 export function TransactionForm({ title, intro, draft, model, change, field, validation,
   onSave, canSave, saving, originals, disabled = false, opening = false, systemAccountId = null,
   categories, tags, saveLabel = "저장 (Enter)", saveHint = "저장하면 금액과 메모가 비워집니다.",
-  recall, accountStatus, extraActions, feedback, footer, amountRef: externalAmountRef, onComposingChange }: Props) {
-  const ownAmountRef = useRef<HTMLInputElement>(null);
-  const amountRef = externalAmountRef ?? ownAmountRef;
+  recall, accountStatus, extraActions, feedback, footer, amountRef, onComposingChange }: Props) {
   const pageRef = useRef<HTMLDivElement>(null), barRef = useRef<HTMLDivElement>(null), summaryRef = useRef<HTMLDivElement>(null);
   const [shortViewport, setShortViewport] = useState(false);
   const [activeRow, setActiveRow] = useState<number | null>(null);
@@ -79,7 +78,15 @@ export function TransactionForm({ title, intro, draft, model, change, field, val
       <div className="txn-fields">
         <div className="field txn-date"><label htmlFor="transaction-date">날짜</label><input id="transaction-date" type="date" value={draft.date} onChange={e => field("date", e.target.value)} /></div>
         <div className="field txn-item"><label htmlFor="transaction-item">아이템 <span>(선택)</span></label><input id="transaction-item" maxLength={MAX_DESCRIPTION_LENGTH} placeholder="예: 점심, 월급" value={draft.item} onChange={e => field("item", e.target.value)} {...composition} /></div>
-        <div className="field txn-memo"><label htmlFor="transaction-memo">메모 <span>(선택)</span></label><textarea id="transaction-memo" maxLength={MAX_MEMO_LENGTH} rows={2} placeholder="이번 거래에 남길 내용" value={draft.memo} onChange={e => field("memo", e.target.value)} {...composition} /></div>
+        <div className="field txn-memo"><label htmlFor="transaction-memo">메모 <span>(선택)</span></label><textarea id="transaction-memo" maxLength={MAX_MEMO_LENGTH} rows={2} placeholder="이번 거래에 남길 내용" value={draft.memo} onChange={e => field("memo", e.target.value)} {...composition}
+          onKeyDown={e => {
+            if (e.key !== "Tab" || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+            if (composingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
+            const amount = amountRef?.current;
+            if (!amount) return;
+            amount.focus();
+            if (document.activeElement === amount) e.preventDefault();
+          }} /></div>
         <TransactionTagPicker catalog={tags} value={draft.tags} disabled={disabled}
           onChange={values => change(d => setTags(d, values))}
           onComposingChange={value => { composingRef.current = value; onComposingChange?.(value); }} />

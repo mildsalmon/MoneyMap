@@ -45,6 +45,50 @@ async function selectPair(page:Page) {
   await group(page,"대변").getByRole("radio",{name:/현금$/}).check();
 }
 
+test("Tab from memo moves directly to amount", async ({ page }) => {
+  await start(page);
+  await memo(page).press("Tab");
+  await expect(amount(page)).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.getByLabel("태그 (선택·여러 개)", { exact: true })).toBeFocused();
+
+  await page.getByRole("button", { name: "분할 입력", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "분할 입력", exact: true })).toBeFocused();
+  await memo(page).press("Tab");
+  await expect(page.getByLabel("1행 금액", { exact: true })).toBeFocused();
+
+  for (const name of ["2행 삭제", "1행 삭제"]) {
+    await page.getByRole("button", { name, exact: true }).click();
+    await expect(page.getByRole("button", { name: "+ 행 추가", exact: true })).toBeFocused();
+  }
+  await memo(page).press("Tab");
+  await expect(page.getByLabel("태그 (선택·여러 개)", { exact: true })).toBeFocused();
+});
+
+test("memo keeps native Tab navigation when amount cannot receive focus", async ({ page }) => {
+  await start(page);
+  await amount(page).evaluate(el => el.setAttribute("disabled", ""));
+  await memo(page).press("Tab");
+  await expect(page.getByLabel("태그 (선택·여러 개)", { exact: true })).toBeFocused();
+});
+
+test("memo preserves reverse Tab, modified Tab and IME composition", async ({ page }) => {
+  await start(page);
+  const note = memo(page);
+  await note.press("Shift+Tab");
+  await expect(item(page)).toBeFocused();
+  await note.focus();
+  for (const modifiers of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { isComposing: true }, { keyCode: 229 }]) {
+    const allowed = await note.evaluate((el, init) =>
+      el.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true, ...init })), modifiers);
+    expect(allowed).toBe(true);
+    await expect(note).toBeFocused();
+  }
+  await note.dispatchEvent("compositionstart");
+  await note.press("Tab");
+  await expect(page.getByLabel("태그 (선택·여러 개)", { exact: true })).toBeFocused();
+});
+
 test("click accounts, optional item, memo newline, preview/save and reset",async({page})=>{
   await start(page); const payloads:any[]=[];
   await page.route("**/api/transactions",async r=>{ if(r.request().method()!=="POST") return r.continue(); payloads.push(r.request().postDataJSON()); await r.fulfill({status:201,json:{id:700,...payloads.at(-1)}}); });
