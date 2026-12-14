@@ -1,3 +1,5 @@
+import { withLedger } from "./withLedger";
+import { rankExpenses } from "../src/views/expenseRanks";
 import { expect, test, type Page, type Route } from "./test";
 
 const expenses = Array.from({ length: 12 }, (_, i) => ({
@@ -118,3 +120,132 @@ for (const width of [1440, 390]) {
     else expect(tables[1].top).toBeGreaterThan(tables[0].bottom);
   });
 }
+
+const tree = [
+  { id: 10, name: "생활", parent_id: null },
+  { id: 11, name: "식비", parent_id: 10 },
+  { id: 12, name: "외식", parent_id: 11 },
+  { id: 13, name: "주말", parent_id: 12 },
+  { id: 14, name: "아주 긴 이름의 가족 모임 저녁 식사", parent_id: 13 },
+  { id: 15, name: "장보기", parent_id: 11 },
+  { id: 16, name: "교통", parent_id: null },
+  { id: 17, name: "여행", parent_id: null },
+  { id: 18, name: "숙박", parent_id: 17 },
+  { id: 19, name: "기록 없음", parent_id: 10 },
+].map(a => ({ ...a, type: "expense" as const, archived: a.id !== 16, currency: "KRW", is_placeholder: false }));
+
+test("rank expenses: direct and subtree totals reconcile across archived groups, zero and refunds", () => {
+  const { roots, details } = rankExpenses(new Map(tree.map(a => [a.id, a])), new Map([
+    [10, 300n], [14, 800n], [15, 0n], [16, 900n], [18, -200n],
+  ]));
+  expect(roots.map(r => r.amount)).toEqual([1100n, 900n, -200n]);
+  expect(roots[0].children.map(r => r.amount)).toEqual([800n, 300n]);
+  expect(roots[0].children[0].children.map(r => r.amount)).toEqual([800n, 0n]);
+  expect(details.map(r => r.amount)).toEqual([900n, 800n, 300n, 0n, -200n]);
+  for (const rows of [roots, details]) expect(rows.reduce((sum, r) => sum + r.amount, 0n)).toBe(1800n);
+});
+
+test("rank expenses: a group with only its own fully refunded posting still expands", () => {
+  const group = { ...tree[0], is_placeholder: true };
+  const { roots, details } = rankExpenses(new Map([[group.id, group]]), new Map([[group.id, 0n]]));
+  expect(roots).toMatchObject([{ amount: 0n, children: [{ label: "생활 직접 기록", amount: 0n }] }]);
+  expect(details).toMatchObject([{ label: "생활", amount: 0n }]);
+});
+
+for (const width of [375, 390]) {
+  test(`rank expenses: keyboard, paths and history at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 812 });
+    await setup(page, [
+      txn("2026-09-01", [[10, 300], [1, -300]]),
+      txn("2026-09-10", [[14, 1234567890], [15, 400], [1, -1234568290]]),
+      txn("2026-09-11", [[15, -400], [1, 400]]),
+      txn("2026-09-12", [[16, 900], [1, -900]]),
+      txn("2026-09-30", [[18, -200], [1, 200]]),
+    ]);
+    await page.route("**/api/accounts", r => r.fulfill({ json: [accounts[0], ...tree] }));
+    await page.goto("/");
+    const section = page.locator(".dashboard-expenses");
+    const top = section.getByRole("tab", { name: "최상위 분류별" });
+    const detail = section.getByRole("tab", { name: "세부 계정별" });
+    await expect(top).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator(".strip .cell").filter({ hasText: "이번 달 지출" })).toContainText("₩1,234,568,890");
+    const amounts = section.locator("tbody td.num");
+    await expect(amounts).toHaveText(["1,234,568,190", "900", "-200"]);
+    const link = (name: string) => section.getByRole("link", { name, exact: true });
+    await expect(link("생활")).toHaveAttribute("href", /start=2026-09-01&end=2026-09-30&account_id=10&include_descendants=true/);
+    const root = section.getByRole("button", { name: /생활/ });
+    await root.press("Space");
+    await expect(root).toHaveAttribute("aria-expanded", "true");
+    await root.press("Enter");
+    await expect(root).toHaveAttribute("aria-expanded", "false");
+    for (const name of ["생활", "식비", "외식", "주말"]) {
+      await section.getByRole("button", { name: name + " 펼치기" }).press("Enter");
+    }
+    await expect(amounts).toHaveText(["1,234,568,190", "1,234,567,890", "1,234,567,890", "1,234,567,890", "1,234,567,890", "0", "300", "900", "-200"]);
+    await expect(link("생활 직접 기록")).toHaveAttribute("href", /account_id=10&include_descendants=false/);
+    await expect(link(tree[4].name)).toHaveAttribute("href", /account_id=14&include_descendants=false/);
+    async function checkLayout() {
+      expect(await section.evaluate(el => document.documentElement.scrollWidth <= innerWidth
+        && el.scrollWidth <= el.clientWidth && [...el.querySelectorAll("tbody tr")].every(row => {
+        const a = row.querySelector("a")!.getBoundingClientRect();
+        const button = row.querySelector("button")?.getBoundingClientRect();
+        const amount = document.createRange();
+        amount.selectNodeContents(row.lastElementChild!);
+        return (!button || button.right <= a.left) && a.right <= row.lastElementChild!.getBoundingClientRect().left
+          && amount.getClientRects().length === 1;
+      }))).toBe(true);
+    }
+    await checkLayout();
+    await top.press("ArrowRight");
+    await expect(detail).toBeFocused();
+    await expect(section.getByRole("tabpanel", { name: "세부 계정별" })).toBeVisible();
+    await expect(amounts).toHaveText(["1,234,567,890", "900", "300", "0", "-200"]);
+    await expect(link("생활 > 식비 > 외식 > 주말 > " + tree[4].name)).toBeVisible();
+    await expect(link("생활")).toHaveAttribute("href", /account_id=10&include_descendants=false/);
+    await checkLayout();
+    await detail.press("ArrowLeft");
+    await expect(top).toBeFocused();
+    await top.press("End");
+    await expect(detail).toBeFocused();
+    await detail.press("Home");
+    await expect(top).toBeFocused();
+    await top.press("Tab");
+    await expect(root).toBeFocused();
+    await root.press("Tab");
+    await expect(link("생활")).toBeFocused();
+    const history = page.waitForRequest(/\/api\/transaction-history\?/);
+    await page.keyboard.press("Enter");
+    expect((await history).url()).toContain("start=2026-09-01&end=2026-09-30&account_id=10&include_descendants=true");
+  });
+}
+
+test("rank expenses: real history separates former leaf postings from its children", async ({ page, request }, info) => {
+  await withLedger(page, info.outputPath("expenses.db"), "empty", async api => {
+    const date = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul" }).format(new Date());
+    await page.clock.setFixedTime(new Date(date + "T12:00:00Z"));
+    const create = async (name: string, type: string, parent_id?: number) => {
+      const response = await request.post(api + "/accounts", { data: { name, type, parent_id } });
+      expect(response.status()).toBe(201);
+      return (await response.json()).id;
+    };
+    const bank = await create("통장", "asset");
+    const record = async (account_id: number, description: string) => {
+      const response = await request.post(api + "/transactions", { data: {
+        date, description, postings: [{ account_id, amount: 100 }, { account_id: bank, amount: -100 }],
+      } });
+      expect(response.status()).toBe(201);
+    };
+    const parent = await create("생활", "expense");
+    await record(parent, "그룹 전환 전");
+    await record(await create("식비", "expense", parent), "그룹 전환 후");
+
+    const section = page.locator(".dashboard-expenses");
+    for (const [label, count] of [["생활", 2], ["생활 직접 기록", 1], ["식비", 1]] as const) {
+      await page.goto("/");
+      if (count === 1) await section.getByRole("button", { name: "생활 펼치기" }).click();
+      await section.getByRole("link", { name: label, exact: true }).click();
+      await expect(page.locator("#history-result-title")).toContainText(count + "건");
+      await expect(page.locator(".history-scroll")).toContainText(label === "식비" ? "그룹 전환 후" : "그룹 전환 전");
+    }
+  });
+});
