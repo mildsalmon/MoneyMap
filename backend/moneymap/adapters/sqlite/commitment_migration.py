@@ -30,6 +30,12 @@ CREATE TABLE commitment_sources (
  to_account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
  commitment_id INTEGER NOT NULL REFERENCES commitments(id)
 );
+CREATE TABLE commitment_card_splits (
+ occurrence_key TEXT NOT NULL REFERENCES commitment_sources(occurrence_key) ON DELETE CASCADE,
+ card_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ amount INTEGER NOT NULL CHECK(typeof(amount)='integer' AND amount>0),
+ PRIMARY KEY(occurrence_key,card_id)
+);
 CREATE TABLE commitment_allocations (
  id INTEGER PRIMARY KEY,
  commitment_id INTEGER NOT NULL REFERENCES commitments(id),

@@ -3,7 +3,7 @@
 import calendar
 import hashlib
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date
 from itertools import groupby, zip_longest
 
@@ -49,7 +49,13 @@ def _materialized_outflows(conn, start, end):
         debits = {p["account_id"] for p in rows if p["amount"] > 0}
         bank = next(iter(credits)) if len(credits) == 1 else None
         destination = next(iter(debits)) if len(debits) == 1 else None
-        yield occurrence, rows[0]["description"], sum(-p["amount"] for p in outflows), destination, bank
+        total = sum(-p["amount"] for p in outflows)
+        cards = Counter()
+        if destination is None:
+            for p in rows:
+                if p["amount"] > 0 and p["type"] == "liability" and not p["is_system"]:
+                    cards[p["account_id"]] += p["amount"]
+        yield occurrence, rows[0]["description"], total, destination, bank, cards
 
 
 def candidates(conn, month):
@@ -61,28 +67,64 @@ def candidates(conn, month):
     used = set()
     buckets = defaultdict(lambda: defaultdict(list))
     bills = defaultdict(int)
+    unpaired = defaultdict(Counter)
     card_dates = set()
+
+    def record_bill(day, bank, destination, amount, cards):
+        if destination is not None:
+            bills[day, bank, destination] += amount
+            card_dates.add((day, destination))
+            return
+        # Preserve conflicts if an edit reduces the total below the known
+        # card shares. There is no reliable way to apportion the shortfall.
+        covered = sum(cards.values()) <= amount
+        for card, share in cards.items():
+            card_dates.add((day, card))
+            if covered:
+                bills[day, bank, card] += share
 
     # Consumed rules contribute only through the schedule that the user
     # confirmed. Its due date, account and amount can change independently.
+    splits = defaultdict(dict)
+    for key, card, amount in conn.execute("SELECT occurrence_key,card_id,amount FROM commitment_card_splits"):
+        splits[key][card] = amount
     for saved in conn.execute("""
         SELECT s.occurrence_key, s.rule_id, s.to_account_id, c.due_date, c.account_id, c.amount
         FROM commitment_sources s JOIN commitments c ON c.id=s.commitment_id
     """):
         used.add(saved["occurrence_key"])
         if saved["rule_id"] is not None:
-            bills[saved["due_date"], saved["account_id"], saved["to_account_id"]] += saved["amount"]
-            card_dates.add((saved["due_date"], saved["to_account_id"]))
+            record_bill(
+                saved["due_date"],
+                saved["account_id"],
+                saved["to_account_id"],
+                saved["amount"],
+                splits[saved["occurrence_key"]],
+            )
 
-    def add(kind, source, day, title, amount, debit, credit, leg=None, *, policy="match", match_amount=None):
+    def add(
+        kind,
+        source,
+        day,
+        title,
+        amount,
+        debit,
+        credit,
+        leg=None,
+        *,
+        policy="match",
+        match_amount=None,
+        cards=None,
+    ):
         key = f"{kind}/{source}" + (f"/{day}" if kind == "recurring_rule" else "")
         if leg is not None:
             key += f"/{leg}"
         if key in used or not 0 < amount < 2**63:
             return
         if kind == "recurring_rule":
-            bills[day, credit, debit] += amount
-            card_dates.add((day, debit))
+            record_bill(day, credit, debit, amount, cards or {})
+            if debit is not None:
+                unpaired[day, credit, debit][amount] += 1
         buckets[day, credit, debit, match_amount or amount, policy][kind].append(
             dict(
                 key=key,
@@ -93,6 +135,7 @@ def candidates(conn, month):
                 amount=str(amount),
                 account_id=credit,
                 to_account_id=debit,
+                split_cards=[(card, str(share)) for card, share in sorted((cards or {}).items())],
             )
         )
 
@@ -100,9 +143,17 @@ def candidates(conn, month):
     # A materialized rule owns the historical amount, account pair and date.
     # Current rules may since have changed schedule, accounts or description.
     generated = set()
-    for occurrence, title, amount, debit, credit in _materialized_outflows(conn, start, end):
+    for occurrence, title, amount, debit, credit, cards in _materialized_outflows(conn, start, end):
         generated.add(occurrence)
-        add("recurring_rule", *occurrence, title, amount, debit, credit if credit in accounts else None)
+        add(
+            "recurring_rule",
+            *occurrence,
+            title,
+            amount,
+            debit,
+            credit if credit in accounts else None,
+            cards=cards,
+        )
 
     rules = SqliteRecurringRuleRepository(conn).find_by_scenario(ACTUAL_SCENARIO_ID, krw_only=True)
     for rule in rules:
@@ -160,14 +211,18 @@ def candidates(conn, month):
                 # A changed signature needs reapproval even after a date move.
                 policy = "hold"
             elif (day, card) in card_dates or mode == "included":
+                # An alias consumes one whole bill. Only a single unpaired
+                # occurrence can cover it, never the sum of smaller bills.
+                available = unpaired[pair]
                 if not can_decide:
-                    # Pair the old bill and the installment even when the bill
-                    # contains other charges. Preserve each option's own amount.
-                    match_amount = bills[pair] or amount
-                matches = buckets[day, cash, card, match_amount, "match"]
-                unmatched = len(matches["recurring_rule"]) > len(matches["installment"])
-                if mode != "pending" or included[pair] or not unmatched:
+                    match_amount = min(
+                        (size for size, count in available.items() if count and size >= amount),
+                        default=amount,
+                    )
+                if mode != "pending" or included[pair] or not available[match_amount]:
                     policy = "hold" if can_decide else "local"
+                else:
+                    available[match_amount] -= 1
             add(
                 "installment",
                 row["id"],
@@ -263,5 +318,9 @@ def select_source(conn, command):
                 option["to_account_id"],
                 target,
             ),
+        )
+        conn.executemany(
+            "INSERT INTO commitment_card_splits(occurrence_key,card_id,amount) VALUES(?,?,?)",
+            [(option["key"], card, int(share)) for card, share in option["split_cards"]],
         )
     return target

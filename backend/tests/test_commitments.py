@@ -697,3 +697,105 @@ def test_historical_bill_already_confirmed_can_be_reviewed_without_installment_a
     assert remaining["status"] == "pending_duplicate" and not remaining["needs_projection_decision"]
     confirm(client, remaining)
     assert report(client)["unpaid_total"] == "80"
+
+
+def test_smaller_historical_bill_does_not_consume_larger_installment(client, monkeypatch):
+    from test_actual_rule_editing import at, edit
+    from test_installments import purchase, setup
+
+    a = setup(client)
+    command = card_rule(client, a, 10)
+    purchase(client, a, date="2026-01-01", months=2, principal=60, first_due_date="2026-01-10")
+    at(monkeypatch, "2026-02-28")
+    assert client.post("/api/materialize").json()["created"] == 2
+    (rule,) = client.get("/api/rules").json()
+    assert edit(client, rule, dict(command, start_date="2026-03-10", end_date="2026-04-10")).is_success
+    bill = next(g for g in report(client)["candidates"] if g["options"][0]["kind"] == "recurring_rule")
+    confirm(client, bill)
+    result = report(client)
+    assert result["unpaid_total"] == "10"
+    (held,) = result["candidates"]
+    assert held["status"] == "pending_duplicate" and not held["needs_projection_decision"]
+    (option,) = held["options"]
+    assert (option["kind"], option["amount"]) == ("installment", "30")
+    confirm(client, held)
+    assert report(client)["unpaid_total"] == "40"
+
+
+@pytest.mark.parametrize("card_amount", [30, 20])
+def test_split_debits_preserve_card_capacity_before_and_after_confirmation(client, monkeypatch, card_amount):
+    from test_actual_rule_editing import at
+    from test_installments import plans, purchase, setup
+
+    a = setup(client)
+    card_rule(client, a, 50)
+    purchase(client, a, date="2026-01-01", months=2, principal=60, first_due_date="2026-01-10")
+    at(monkeypatch, "2026-01-20")
+    (generated,) = client.post("/api/materialize").json()["transactions"]
+    tx = detail(client, generated["id"])
+    command = body(tx)
+    legs = command["postings"]
+    next(p for p in legs if p["amount"] > 0)["amount"] = card_amount
+    legs.append(dict(account_id=a["expense"], amount=50 - card_amount))
+    assert put(client, tx, command).is_success
+    assert plans(client)[0]["needs_projection_decision"]
+    groups = report(client)["candidates"]
+    (bill,) = [g for g in groups if g["status"] == "available"]
+    assert bill["options"][0]["amount"] == "50"
+    (held,) = [g for g in groups if g["status"] == "pending_duplicate"]
+    assert held["needs_projection_decision"] and held["options"][0]["kind"] == "installment"
+    save(
+        client,
+        dict(
+            request_id=str(uuid4()),
+            version=0,
+            month="2026-01",
+            token=held["token"],
+            source_key=held["options"][0]["key"],
+        ),
+        409,
+    )
+    confirm(client, bill)
+    (held,) = report(client)["candidates"]
+    assert held["needs_projection_decision"]
+    decide(client, "included")
+    result = report(client)
+    assert result["unpaid_total"] == "50"
+    if card_amount == 30:
+        assert not result["candidates"]
+    else:
+        (held,) = result["candidates"]
+        assert held["needs_projection_decision"] and held["options"][0]["amount"] == "30"
+
+
+def test_two_cards_share_one_outflow_without_losing_separate_limits(client, monkeypatch):
+    from test_actual_rule_editing import at
+    from test_installments import purchase, setup
+
+    a = setup(client)
+    second = test_api.make_account(client, "두 번째 카드", "liability")
+    card_rule(client, a, 50)
+    purchase(client, a, date="2026-01-01", months=2, principal=60, first_due_date="2026-01-10")
+    decide(client, "included")
+    purchase(
+        client, dict(a, card=second), date="2026-01-01", months=2, principal=40, first_due_date="2026-01-10"
+    )
+    at(monkeypatch, "2026-01-20")
+    (generated,) = client.post("/api/materialize").json()["transactions"]
+    tx = detail(client, generated["id"])
+    command = body(tx)
+    legs = command["postings"]
+    next(p for p in legs if p["amount"] > 0)["amount"] = 10
+    legs.extend([dict(account_id=a["card"], amount=20), dict(account_id=second, amount=20)])
+    assert put(client, tx, command).is_success
+    groups = report(client)["candidates"]
+    (bill,) = [g for g in groups if g["status"] == "available"]
+    (held,) = [g for g in groups if g["status"] == "pending_duplicate"]
+    assert held["options"][0]["to_account_id"] == second
+    receipt = confirm(client, bill)
+    result = report(client)
+    assert result["unpaid_total"] == "50" and result["candidates"] == [held]
+    save(client, schedule(**receipt, amount="40", account_id=a["cash"]))
+    groups = report(client)["candidates"]
+    assert {g["options"][0]["to_account_id"] for g in groups} == {a["card"], second}
+    assert all(g["status"] == "pending_duplicate" for g in groups)
