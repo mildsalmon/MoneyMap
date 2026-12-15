@@ -1123,6 +1123,56 @@ def test_v18_detached_rule_when_other_alias_was_chosen(monkeypatch, choice, spli
 
 
 @pytest.mark.parametrize(
+    "split_cash,other_card", [(False, False), (True, False), (True, True)]
+)
+def test_v18_detached_rule_with_statement_costs(monkeypatch, split_cash, other_card):
+    from fastapi.testclient import TestClient
+    from test_actual_rule_editing import at
+    from test_installment_costs import statement_purchase
+    from test_transaction_edit import body, put
+
+    at(monkeypatch, "2026-01-20")
+    with monkeypatch.context() as patch:
+        patch.setattr(database, "MIGRATIONS", database.MIGRATIONS[:18])
+        with TestClient(test_api.create_app(":memory:")) as c:
+            a, _ = statement_purchase(c, date="2025-12-15", first_due_date="2026-01-10")
+            rid = rule(c, a["cash"], a["card"], 10700)
+            choose_alias(c, "installment", duplicate=True)
+            (tx,) = c.post("/api/materialize").json()["transactions"]
+            current = detail(c, tx["id"])
+            change = body(current)
+            card = (
+                test_api.make_account(c, "다른 카드", "liability")
+                if other_card
+                else a["card"]
+            )
+            change["postings"] = [
+                dict(account_id=a["cash"], amount=-10000 if split_cash else -10700),
+                dict(account_id=card, amount=10000),
+                dict(account_id=a["interest"], amount=600),
+                dict(account_id=a["fee"], amount=100),
+            ]
+            if split_cash:
+                change["postings"].append(dict(account_id=a["cash"], amount=-700))
+            assert put(c, current, change).is_success
+            assert c.delete(f"/api/rules/{rid}").is_success
+            patch.undo()
+            with closing(connect(c.app.state.db_path)) as db:
+                init_db(db)
+            save(c, target("debt_principal", a["card"]))
+            result = report(c)
+            if other_card:
+                assert result["plans"][0]["status"] == "confirmed"
+                assert result["rows"]["debt_principal"]["pending_planned"] == "10000"
+                assert result["rows"]["spending"]["pending_planned"] == "700"
+            else:
+                assert result["plans"][0]["status"] == "needs_review"
+                assert result["rows"]["debt_principal"]["pending_planned"] == "0"
+                assert result["rows"]["spending"]["pending_planned"] == "0"
+                assert result["unallocated"] == "-10700"
+
+
+@pytest.mark.parametrize(
     "mode", ["auto", "linked", "both", "partial", "later", "settlement"]
 )
 def test_card_charge_without_billed_payment(client, monkeypatch, mode):
@@ -1344,6 +1394,57 @@ def test_scheduled_direct_cost_matches_statement_once(
         remaining=10000,
         balance=-10700,
     )
+
+
+@pytest.mark.parametrize(
+    "component,expense,applied,cost_pending,balance",
+    [
+        ("interest", 800, 600, 100, -10900),
+        ("interest", 600, 250, 450, -11050),
+        ("fee", 200, 100, 600, -10800),
+    ],
+)
+def test_partial_schedule_allocation_of_direct_cost(
+    client, component, expense, applied, cost_pending, balance
+):
+    from test_installment_costs import split, statement_purchase
+
+    a, item = statement_purchase(client, date="2025-12-15", first_due_date="2026-01-10")
+    plan = choose_alias(client, "installment")
+    save(client, target("debt_principal", a["card"]))
+    tx = transfer(client, a[component], a["cash"], expense)
+    apply_payment(client, plan, tx["id"], applied)
+    for assigned in (0, applied // 2, applied):
+        if assigned:
+            assert split(
+                client, tx["id"], "payment", item, **{component: assigned}
+            ).is_success
+        data = report(client)
+        assert data["payment_reviews"] == []
+        assert data["plans"][0]["status"] == "confirmed"
+        assert_card_balance(
+            client,
+            spending=expense,
+            costs=cost_pending,
+            principal=0,
+            remaining=10000,
+            balance=balance,
+        )
+
+
+def test_unmatched_expense_holds_only_schedule_not_card_principal(client):
+    from test_installment_costs import statement_purchase
+
+    a, _ = statement_purchase(client, date="2025-12-15", first_due_date="2026-01-10")
+    plan = choose_alias(client, "installment")
+    save(client, target("debt_principal", a["card"]))
+    tx = transfer(client, a["expense"], a["cash"], 600)
+    apply_payment(client, plan, tx["id"], 600)
+    data = report(client)
+    assert data["plans"][0]["status"] == "needs_review"
+    assert data["payment_reviews"] == []
+    assert data["rows"]["debt_principal"]["status"] == "confirmed"
+    assert data["rows"]["debt_principal"]["confirmed_months"] == 1
 
 
 def test_scheduled_multiple_direct_costs_with_partial_principal(client):

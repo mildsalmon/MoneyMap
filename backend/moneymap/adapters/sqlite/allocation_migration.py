@@ -11,14 +11,18 @@ from .krw_reporting import KRW_TRANSACTION
 def _review_detached_rules(conn):
     """A matching detached payment warrants review, never an automatic link."""
     bills = defaultdict(list)
-    for plan, day, amount, source, destination in conn.execute(
-        """SELECT c.id,c.occurrence_date,c.amount,c.account_id,s.to_account_id
+    for plan, day, amount, source, destination, interest, fee in conn.execute(
+        """SELECT c.id,c.occurrence_date,c.amount,c.account_id,s.to_account_id,
+                  p.interest_account_id,p.fee_account_id
            FROM commitments c JOIN commitment_sources s ON s.commitment_id=c.id
+           LEFT JOIN installments i ON i.id=s.installment_id
+           LEFT JOIN installment_plans p ON p.id=i.plan_id
            WHERE c.source_kind IN ('installment','planned') AND NOT EXISTS (
              SELECT 1 FROM commitment_sources r WHERE r.commitment_id=c.id AND r.rule_id IS NOT NULL
            )"""
     ):
-        bills[day, amount].append((plan, source, destination))
+        accounts = {destination, interest, fee} - {None}
+        bills[day, amount].append((plan, source, destination, accounts))
     if not bills:
         return
 
@@ -43,8 +47,14 @@ def _review_detached_rules(conn):
             else:
                 debits[account] += value
         amount = sum(credits.values())
-        for plan, source, destination in bills.get((day, amount), ()):
-            if source in credits and debits[destination] == amount:
+        for plan, source, destination, accounts in bills.get((day, amount), ()):
+            # Direct statement costs can accompany the card debit. Costs
+            # alone cannot identify which card was paid.
+            if (
+                source in credits
+                and debits[destination] > 0
+                and sum(debits[i] for i in accounts) == amount
+            ):
                 review.add(plan)
     conn.executemany(
         "INSERT OR IGNORE INTO allocation_review VALUES(?)",

@@ -229,6 +229,12 @@ class Bill:
     def after_payment(self, amount, debits):
         """Direct expenses pay their own component. A partial card debit
         with both principal and prebooked costs needs an explicit split."""
+        # The schedule can claim only part of a larger interest or fee
+        # posting. The ledger still records the whole expense.
+        if len(debits) == 1:
+            account, posted = next(iter(debits.items()))
+            if account in self.costs and amount <= posted:
+                debits = Counter({account: amount})
         on_card = debits[self.card]
         remaining = {
             account: due - debits[account] for account, due in self.costs.items()
@@ -438,6 +444,7 @@ def match_charges(conn, bills, implicit, allocated):
             debits[txn][account] += value
     excluded = Counter()
     review = []
+    ambiguous = set()
     for plan, payments in candidates.items():
         for txn, amount in payments.items():
             bill = bills[plan]
@@ -447,7 +454,12 @@ def match_charges(conn, bills, implicit, allocated):
                 excluded[txn, bill.card] += bill.booked - remaining.booked
                 bills[plan] = remaining
                 continue
+            ambiguous.add(plan)
             withheld = min(available[bill.card], amount)
+            if not withheld:
+                # An unmatched expense needs schedule review but does not
+                # put any card principal or payment-month average on hold.
+                continue
             excluded[txn, bill.card] += withheld
             review.append(
                 dict(
@@ -460,7 +472,7 @@ def match_charges(conn, bills, implicit, allocated):
                     amount=str(withheld),
                 )
             )
-    return excluded, review
+    return excluded, review, ambiguous
 
 
 def planned(conn, start, month, rows):
@@ -477,8 +489,9 @@ def planned(conn, start, month, rows):
     generated, review = generated_credits(conn, scope, mapped, rows)
     installments, balances, allocated = installment_credits(conn, scope)
     paid, prior, implicit = payment_credits(conn, scope, generated, installments)
-    excluded, payment_reviews = match_charges(conn, balances, implicit, allocated)
-    ambiguous = {r["commitment_id"] for r in payment_reviews}
+    excluded, payment_reviews, ambiguous = match_charges(
+        conn, balances, implicit, allocated
+    )
     review.update(
         row[0] for row in conn.execute("SELECT commitment_id FROM allocation_review")
     )
@@ -630,8 +643,7 @@ def allocation_report(conn, month, income_basis, rounding, months):
     plans, pending, booked, payment_reviews = planned(conn, period[0], month, rows)
     uncertain = defaultdict(set)
     for item in payment_reviews:
-        if item["amount"] != "0":
-            uncertain[item["payment_month"]].add(item["account_id"])
+        uncertain[item["payment_month"]].add(item["account_id"])
     excluded.update(booked)
     for key in period:
         liabilities = set(history[key]["debt_principal"]["account_ids"])
