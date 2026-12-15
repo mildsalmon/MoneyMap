@@ -17,6 +17,7 @@ class CashSources:
     installments: set[int] = field(default_factory=set)
     held: set[int] = field(default_factory=set)
     warnings: list[str] = field(default_factory=list)
+    alias_warnings: dict[int, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -29,24 +30,51 @@ class CashEvent:
     aliases: tuple[str, ...] = ()
 
 
-def match_planned_legs(postings, sources):
+def bind_planned_legs(txn, postings, rows, sources, selected):
     """Rebind confirmed legs after an edit without trusting the old posting order."""
     debits = [(account, value) for account, value in postings if value > 0]
     credits = [(account, -value) for account, value in postings if value < 0]
-    if len(debits) > 1 and len(credits) > 1:
-        return None
+    ambiguous = len(debits) > 1 and len(credits) > 1
     target = debits[0][0] if len(debits) == 1 else None
-    matches = {}
-    for source in sources:
+    matched = set()
+    for source in rows:
+        key = source["commitment_id"]
+        funding = source["account_id"]
         legs = [
             index
             for index, pair in enumerate(credits, 1)
-            if index not in matches and pair == (source["account_id"], source["amount"])
+            if index not in matched and pair == (funding, source["amount"])
         ]
-        if len(legs) != 1 or source["to_account_id"] != target:
-            return None
-        matches[legs[0]] = source["commitment_id"]
-    return matches, debits
+        if not ambiguous and len(legs) == 1 and source["to_account_id"] == target:
+            matched.add(legs[0])
+            alias = f"planned/{txn}/{legs[0]}"
+            sources.aliases[key].append(alias)
+            sources.consumed.add(alias)
+            if len(debits) > 1:
+                sources.splits[key] = debits
+            continue
+
+        if not any(
+            alias.startswith(source["source_kind"] + "/")
+            for alias in sources.aliases[key]
+        ):
+            sources.held.add(key)
+        affected = {funding, source["to_account_id"], target}
+        if target is not None and any(account == funding for account, _ in credits):
+            sources.consumed.update(
+                f"planned/{txn}/{leg}"
+                for leg, (account, _) in enumerate(credits, 1)
+                if account == funding
+            )
+        else:
+            sources.consumed.add(f"planned/{txn}")
+            affected.update(account for account, _ in postings)
+        if not affected.isdisjoint(selected):
+            message = f"{source['title']}: 예정 거래의 분개 연결을 확인하세요. 해당 분개 반영을 보류했습니다."
+            if key in sources.held:
+                sources.warnings.append(message)
+            else:
+                sources.alias_warnings[txn] = message
 
 
 def _planned_delta(event, selected, consumed):
@@ -121,6 +149,22 @@ def settlements(records, through, as_of, selected, sources):
         source = record["account_id"]
         target = sources.destinations.get(key)
         remaining = record["amount"]
+        if record["review"]:
+            if not (record["review"] | {source, target}).isdisjoint(selected):
+                warnings["warnings"].append(
+                    f"{record['title']} {remaining}원: 자동 기장의 상대 계정을 확인하세요. 결제 반영을 보류했습니다."
+                )
+            continue
+        if (
+            record["source_kind"] != "manual"
+            and target is None
+            and key not in sources.splits
+        ):
+            if source in selected or source is None:
+                warnings["warnings"].append(
+                    f"{record['title']}: 출처와 입금 계정을 확인하세요. 결제 반영을 보류했습니다."
+                )
+            continue
         delta = (int(target in selected) - int(source in selected)) * remaining
         if key in sources.splits:
             debits = sources.splits[key]

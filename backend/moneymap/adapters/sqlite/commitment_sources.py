@@ -58,7 +58,7 @@ def _materialized_outflows(conn, start, end):
         yield occurrence, rows[0]["description"], total, destination, bank, cards
 
 
-def candidates(conn, month, *, as_of=None):
+def candidates(conn, month, *, as_of=None, consumed_plans=None, planned_ids=None):
     year, number = map(int, month.split("-"))
     if not year:
         raise DomainValidationError("조회 연도를 확인하세요")
@@ -92,7 +92,8 @@ def candidates(conn, month, *, as_of=None):
         SELECT s.occurrence_key, s.rule_id, s.to_account_id, c.due_date, c.account_id, c.amount
         FROM commitment_sources s JOIN commitments c ON c.id=s.commitment_id
     """):
-        used.add(saved["occurrence_key"])
+        if consumed_plans is None or not saved["occurrence_key"].startswith("planned/"):
+            used.add(saved["occurrence_key"])
         if saved["rule_id"] is not None:
             record_bill(
                 saved["due_date"],
@@ -253,6 +254,12 @@ def candidates(conn, month, *, as_of=None):
         ORDER BY t.id,p.id""",
         (ACTUAL_SCENARIO_ID, start.isoformat(), end.isoformat()),
     ):
+        if planned_ids is not None and row["id"] not in planned_ids:
+            continue
+        if consumed_plans is not None:
+            key = f"planned/{row['id']}"
+            if key in consumed_plans or f"{key}/{row['leg']}" in consumed_plans:
+                continue
         if row["account_id"] in accounts:
             add(
                 "planned",
