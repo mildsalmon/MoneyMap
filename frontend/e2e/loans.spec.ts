@@ -1,6 +1,9 @@
-import { expect, test, type APIRequestContext, type Page } from './test';
+import { expect, test as sharedTest, type APIRequestContext, type Page } from './test';
+import { withLedger } from './withLedger';
 
-const base = process.env.MONEYMAP_E2E_API_BASE ?? `http://127.0.0.1:${process.env.MONEYMAP_E2E_BACKEND_PORT ?? 8765}/api`;
+const test = sharedTest.extend<{ base: string }>({
+  base: async ({ page }, use, info) => withLedger(page, info.outputPath('loans.db'), 'empty', use),
+});
 const path = '/accounts/reconciliation/loans';
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
@@ -14,23 +17,22 @@ async function touch(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 }
 
-async function post(request: APIRequestContext, url: string, data: object) {
-  const response = await request.post(base + url, { data });
-  expect(response.ok(), await response.text()).toBeTruthy();
-  return response.json();
-}
-
-async function setup(request: APIRequestContext) {
+async function setup(request: APIRequestContext, base: string) {
+  async function post(url: string, data: object) {
+    const response = await request.post(base + url, { data });
+    expect(response.ok(), await response.text()).toBeTruthy();
+    return response.json();
+  }
   const tag = '계약' + crypto.randomUUID().slice(0, 8);
-  const account = async (type: string) => (await post(request, '/accounts', { type, name: tag + type })).id;
+  const account = async (type: string) => (await post('/accounts', { type, name: tag + type })).id;
   const debt = await account('liability'), bank = await account('asset'), expense = await account('expense');
   const contract = { action: 'contract', name: tag, account_id: debt, opening_principal: '80', credit_limit: '120' };
-  return { tag, debt, bank, expense, contract };
+  return { tag, debt, bank, expense, contract, post };
 }
 
-test('최신본과 초안 비교, 저장 중 전환 차단, 시간 초과와 잘못된 응답 복구', async ({ page, request }) => {
-  const { contract, tag } = await setup(request);
-  const first = await post(request, '/loans', { request_id: crypto.randomUUID(), version: 0, change: contract });
+test('최신본과 초안 비교, 저장 중 전환 차단, 시간 초과와 잘못된 응답 복구', async ({ page, request, base }) => {
+  const { contract, tag, post } = await setup(request, base);
+  const first = await post('/loans', { request_id: crypto.randomUUID(), version: 0, change: contract });
   await page.addInitScript(() => {
     const timeout = AbortSignal.timeout.bind(AbortSignal);
     AbortSignal.timeout = ms => timeout(ms === 15000 ? 800 : ms);
@@ -39,7 +41,7 @@ test('최신본과 초안 비교, 저장 중 전환 차단, 시간 초과와 잘
   await page.goto(url);
   await page.getByText('계약 수정').click();
   await page.getByLabel('계약명').fill(tag + '수정');
-  await post(request, '/loans', { ...first, request_id: crypto.randomUUID(), change: { ...contract, credit_limit: '200' } });
+  await post('/loans', { ...first, request_id: crypto.randomUUID(), change: { ...contract, credit_limit: '200' } });
   await page.getByText('저장', { exact: true }).click();
   await expect(page.getByText(/최신본 ·/)).toContainText('한도 200');
   await expect(page.getByLabel('계약명')).toHaveValue(tag + '수정');
@@ -50,12 +52,12 @@ test('최신본과 초안 비교, 저장 중 전환 차단, 시간 초과와 잘
   await page.route('**/api/loans', async route => {
     attempts.push(route.request().postData()!);
     if (attempts.length === 1) {
-      expect((await route.fetch()).ok()).toBe(true);
+      expect((await route.fetch({ url: base + '/loans' })).ok()).toBe(true);
       await hold;
       return route.abort();
     }
     if (attempts.length === 2) return route.fulfill({ json: {} });
-    return route.continue();
+    return route.fallback();
   });
   await page.getByText('최신본에 저장').click();
   try {
@@ -80,20 +82,20 @@ test('최신본과 초안 비교, 저장 중 전환 차단, 시간 초과와 잘
   await expect(page.getByRole('heading', { name: '잔액 대사' })).toBeVisible();
 });
 
-test('배너 삭제와 원거래 정정은 초안과 배분 기록을 보존하고 재연결을 요구한다', async ({ page, request }) => {
-  const { tag, debt, bank, contract } = await setup(request);
+test('배너 삭제와 원거래 정정은 초안과 배분 기록을 보존하고 재연결을 요구한다', async ({ page, request, base }) => {
+  const { tag, debt, bank, contract, post } = await setup(request, base);
   const date = '2010-01-15';
-  const rule = await post(request, '/rules', { description: tag, from_account_id: bank, to_account_id: debt,
+  const rule = await post('/rules', { description: tag, from_account_id: bank, to_account_id: debt,
     amount: 10, schedule: 'monthly:15', start_date: date, end_date: date });
   let replacement: number | undefined;
   try {
     await page.goto('/accounts');
     const banner = page.locator('.banner.info .badge').filter({ hasText: tag });
     await expect(banner).toBeVisible();
-    const first = await post(request, '/loans', { request_id: crypto.randomUUID(), version: 0, change: contract });
+    const first = await post('/loans', { request_id: crypto.randomUUID(), version: 0, change: contract });
     const report = await (await request.get(base + '/loans?as_of_date=' + date)).json();
     const source = report.postings.find((entry: { account_id: number }) => entry.account_id === debt);
-    await post(request, '/loans', { ...first, request_id: crypto.randomUUID(), change: { action: 'allocate',
+    await post('/loans', { ...first, request_id: crypto.randomUUID(), change: { action: 'allocate',
       kind: 'regular_principal', allocated_amount: '10', posting_id: source.posting_id,
       transaction_id: source.transaction_id, transaction_version: source.transaction_version } });
     await page.getByRole('link', { name: '잔액 대사' }).click();
@@ -110,7 +112,7 @@ test('배너 삭제와 원거래 정정은 초안과 배분 기록을 보존하�
     await expect(page.getByLabel('계약명')).toHaveValue(tag + '초안');
     await page.getByText('취소', { exact: true }).click();
     await expect(page.getByText(/재연결 필요/)).toBeVisible();
-    const created = await post(request, '/transactions', { date, description: tag + '대체',
+    const created = await post('/transactions', { date, description: tag + '대체',
       postings: [{ account_id: debt, amount: 10 }, { account_id: bank, amount: -10 }] });
     replacement = created.id;
     await page.reload();
@@ -133,12 +135,12 @@ test('배너 삭제와 원거래 정정은 초안과 배분 기록을 보존하�
   }
 });
 
-test('명세 차이와 금리 경계, 배분 한도, 월 실적 및 읽기 전용 재진입', async ({ page, request }, info) => {
-  const { tag, debt, bank, expense, contract } = await setup(request);
+test('명세 차이와 금리 경계, 배분 한도, 월 실적 및 읽기 전용 재진입', async ({ page, request, base }, info) => {
+  const { tag, debt, bank, expense, contract, post } = await setup(request, base);
   const month = `${1960 + info.repeatEachIndex}-04`;
   const ids: number[] = [];
   const transfer = async (from: number, to: number, amount: number, date = month + '-02') => {
-    const result = await post(request, '/transactions', { description: tag + amount, date,
+    const result = await post('/transactions', { description: tag + amount, date,
       postings: [{ account_id: from, amount: -amount }, { account_id: to, amount }] });
     ids.push(result.id);
   };
@@ -158,14 +160,14 @@ test('명세 차이와 금리 경계, 배분 한도, 월 실적 및 읽기 전�
     await transfer(bank, debt, 5);
     await transfer(bank, expense, 2);
     await transfer(bank, debt, 90, month + '-03');
-    await post(request, '/allocations', { request_id: crypto.randomUUID(), version: 0, month,
+    await post('/allocations', { request_id: crypto.randomUUID(), version: 0, month,
       purpose: 'debt_principal', account_ids: [debt], target_amount: '15' });
     const actual = async () => (await (await request.get(base + '/allocations?month=' + month)).json()).rows.debt_principal.actual;
     expect(await actual()).toBe('105');
     const ledger = async () => (await request.get(base + '/transactions')).json();
     const before = await ledger();
     const writes: string[] = [];
-    page.on('request', request => { if (request.method() === 'POST' && request.url() !== base + '/loans') writes.push(request.url()); });
+    page.on('request', request => { if (request.method() === 'POST' && new URL(request.url()).pathname !== '/api/loans') writes.push(request.url()); });
     await page.goto('/accounts/reconciliation');
     const link = page.getByRole('link', { name: '대출 계약' });
     await expect(link).toBeVisible({ timeout: 3000 });
@@ -213,7 +215,7 @@ test('명세 차이와 금리 경계, 배분 한도, 월 실적 및 읽기 전�
         await button('취소').click();
       }
     }
-    await post(request, '/loans', { request_id: crypto.randomUUID(), version: 0,
+    await post('/loans', { request_id: crypto.randomUUID(), version: 0,
       change: { ...contract, name: tag + '둘째', opening_principal: '20' } });
     await page.reload();
     for (const text of ['기말 원금 ₩85','이자 비용 ₩2','한도 잔여 ₩35','계정 원장 부채 잔액 ₩15','소속 계약 기말 원금 합계 ₩105','미배분 잔액 −₩90']) {
@@ -235,19 +237,19 @@ test('명세 차이와 금리 경계, 배분 한도, 월 실적 및 읽기 전�
   }
 });
 
-test('명세일 이후 상환은 기준일을 바꿔 편집하고 그룹화된 계약은 말단 계정으로 이전해 재연결한다', async ({ page, request }) => {
-  const { tag, debt, bank, contract } = await setup(request);
+test('명세일 이후 상환은 기준일을 바꿔 편집하고 그룹화된 계약은 말단 계정으로 이전해 재연결한다', async ({ page, request, base }) => {
+  const { tag, debt, bank, contract, post } = await setup(request, base);
   const statement = '2026-01-31', date = '2026-02-05';
-  const paid = await post(request, '/transactions', { description: tag, date,
+  const paid = await post('/transactions', { description: tag, date,
     postings: [{ account_id: debt, amount: 10 }, { account_id: bank, amount: -10 }] });
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   try {
-    const first = await post(request, '/loans', { request_id: crypto.randomUUID(), version: 0, change: contract });
-    const next = await post(request, '/loans', { ...first, request_id: crypto.randomUUID(), change: {
+    const first = await post('/loans', { request_id: crypto.randomUUID(), version: 0, change: contract });
+    const next = await post('/loans', { ...first, request_id: crypto.randomUUID(), change: {
       action: 'statement', statement_date: statement, statement_balance: '80' } });
     const tx = await (await request.get(base + '/transactions/' + paid.id)).json();
     const posting = tx.postings.find((row: { account_id: number }) => row.account_id === debt);
-    await post(request, '/loans', { ...next, request_id: crypto.randomUUID(), change: { action: 'allocate',
+    await post('/loans', { ...next, request_id: crypto.randomUUID(), change: { action: 'allocate',
       kind: 'regular_principal', allocated_amount: '10', statement_date: statement, posting_id: posting.posting_id,
       transaction_id: paid.id, transaction_version: tx.version } });
     await page.goto(`${path}?id=${first.id}&date=${statement}`);
@@ -264,14 +266,14 @@ test('명세일 이후 상환은 기준일을 바꿔 편집하고 그룹화된 �
     await expect(button('저장')).toBeEnabled();
     await button('취소').click();
 
-    const child = await post(request, '/accounts', { type: 'liability', name: tag + '자녀', parent_id: debt });
+    const child = await post('/accounts', { type: 'liability', name: tag + '자녀', parent_id: debt });
     await page.getByRole('link', { name: '잔액 대사로 돌아가기' }).click();
     await page.getByLabel('마감일', { exact: true }).fill(date);
     const parent = page.locator('.loan-transfer').filter({ hasText: tag + 'liability' });
     await expect(parent).toContainText('계정 그룹화됨');
     await expect(parent).toContainText('소속 계약 기말 원금 합계 ₩70');
     await touch(page);
-    await post(request, `/accounts/${debt}/reclassify-direct?to=${child.id}`, {});
+    await post(`/accounts/${debt}/reclassify-direct?to=${child.id}`, {});
     await parent.getByRole('link', { name: tag }).click();
     await expect(page.locator('.loans')).toContainText('말단 부채 계정으로 이전');
     await expect(button('분개 연결')).toBeDisabled();
