@@ -8,6 +8,14 @@ from datetime import date
 from .projection import cash_shortage
 
 
+@dataclass(frozen=True)
+class HeldPlan:
+    transaction: int
+    occurrence: date
+    settlement: date | None
+    postings: tuple[tuple[int, int], ...]
+
+
 @dataclass
 class CashSources:
     consumed: set[str] = field(default_factory=set)
@@ -18,7 +26,7 @@ class CashSources:
         default_factory=dict
     )
     installments: set[int] = field(default_factory=set)
-    held: set[int] = field(default_factory=set)
+    held_plans: dict[int, HeldPlan] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     alias_warnings: dict[int, str] = field(default_factory=dict)
 
@@ -97,7 +105,14 @@ def bind_planned_legs(txn, postings, rows, sources, selected):
             alias.startswith(source["source_kind"] + "/")
             for alias in sources.aliases[key]
         ):
-            sources.held.add(key)
+            sources.held_plans[key] = HeldPlan(
+                transaction=txn,
+                occurrence=date.fromisoformat(source["occurrence_date"]),
+                settlement=date.fromisoformat(source["settlement_date"])
+                if source["settlement_date"]
+                else None,
+                postings=identity.postings if identity else (),
+            )
         affected = {source["account_id"], source["to_account_id"], target}
         if identity:
             affected.add(identity.account)
@@ -122,7 +137,7 @@ def bind_planned_legs(txn, postings, rows, sources, selected):
                 affected.add(pair[0])
         if not affected.isdisjoint(selected):
             message = f"{source['title']}: 예정 거래의 출금 계정과 원본 분개, 입금 배분을 확인하세요. 구분할 수 없는 분개 반영을 보류했습니다."
-            if key in sources.held:
+            if key in sources.held_plans:
                 sources.warnings.append(message)
             else:
                 sources.alias_warnings[txn] = message
@@ -201,7 +216,7 @@ def settlements(records, through, as_of, selected, sources):
     )
     for record in records:
         key = record["id"]
-        if key in sources.held:
+        if key in sources.held_plans:
             continue
         source = record["account_id"]
         target = sources.destinations.get(key)

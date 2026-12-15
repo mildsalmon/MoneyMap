@@ -3,6 +3,7 @@
 import hashlib
 import json
 from collections import Counter, defaultdict
+from dataclasses import dataclass, field
 from datetime import date
 
 from moneymap.domain.cash_month import projection_key
@@ -16,11 +17,35 @@ from .reporting import SqliteLedgerQueries
 from .rules import rule_edit_token
 
 
-def _paid(conn, loan, p):
+def _backdated(conn, as_of):
+    """Find future links whose actual transaction now affects this close.
+
+    The original posting can disappear during an edit, so check the transaction
+    independently of the live posting used for version validation.
+    """
+    return {
+        row[0]
+        for row in conn.execute(
+            """
+        SELECT id FROM transactions WHERE posted=1 AND scenario_id=1 AND date<=?
+        AND id IN (
+            SELECT transaction_id FROM loan_allocations WHERE posting_date>?
+            UNION SELECT transaction_id FROM commitment_allocations
+                  WHERE stage='settlement' AND allocated_date>?
+        )""",
+            (as_of, as_of, as_of),
+        )
+    }
+
+
+def _paid(conn, loan, p, backdated):
     paid = Counter()
     warnings = []
     for entry in loan["allocations"]:
-        if entry["posting_date"] > p.as_of_date:
+        if (
+            entry["posting_date"] > p.as_of_date
+            and entry["transaction_id"] not in backdated
+        ):
             continue
         if entry["needs_relink"]:
             raise DomainValidationError("계약의 실제 분개를 다시 연결하세요")
@@ -66,7 +91,24 @@ def _paid(conn, loan, p):
     return residual, warnings
 
 
-def _schedules(conn, p, debt, dues, splits):
+def _check_held_plans(cash, selected, debt, dues):
+    # Only projections in this scenario's lineage can supply a held alias.
+    planned = {item.id: item for item in cash.inputs.planned}
+    for key, held in cash.sources.held_plans.items():
+        item = planned.get(held.transaction)
+        if not item:
+            continue
+        for day, legs in ((held.occurrence, held.postings), (item.date, item.postings)):
+            if day not in dues and held.settlement not in dues:
+                continue
+            funded = any(account in selected and value < 0 for account, value in legs)
+            if funded and any(account == debt and value > 0 for account, value in legs):
+                raise DomainValidationError(
+                    f"{day} commitment/{key} 예정 분개가 변경되어 반영을 보류했습니다. 월별 일정에서 출금 계정과 원금·비용 분개를 다시 확인하세요"
+                )
+
+
+def _schedules(conn, p, debt, dues, sources):
     schedules = {}
     for row in conn.execute(
         """
@@ -79,12 +121,12 @@ def _schedules(conn, p, debt, dues, splits):
         AND c.source_kind IN ('manual','planned','recurring_rule')""",
         (debt, debt, p.as_of_date, p.through),
     ):
-        if row["account_id"] not in p.account_ids:
+        if row["account_id"] not in p.account_ids or row["id"] in sources.held_plans:
             continue
         key = f"commitment/{row['id']}"
         # A verified alias can have several recipients. Even a partial settlement
         # held back from the cash table still needs an unambiguous destination.
-        recipients = splits.get(row["id"], ())
+        recipients = sources.splits.get(row["id"], ())
         day = date.fromisoformat(row["settlement_date"])
         if day in dues and any(account == debt for account, _ in recipients):
             raise DomainValidationError(
@@ -95,57 +137,89 @@ def _schedules(conn, p, debt, dues, splits):
     return schedules
 
 
-def _payment_owners(loans, as_of):
-    """Loan allocations validate the live posting, transaction version and account type."""
-    owners = defaultdict(Counter)
+@dataclass(frozen=True)
+class Settlement:
+    transaction: int
+    account: int
+    amount: int
+
+
+@dataclass
+class Payment:
+    """Compare a settlement with every posting of one actual transaction."""
+
+    withdrawals: list[tuple[int, int]] = field(default_factory=list)
+    recipients: dict[int, int] = field(default_factory=dict)
+    allocations: dict[tuple[int, str | None], Counter[int]] = field(
+        default_factory=dict
+    )
+    repays_debt: bool = False
+    claims: int = 0
+
+    def contract(self, credit, row, error):
+        if (
+            len(self.allocations) != 1
+            or self.claims != 1
+            or credit.account != row["account_id"]
+            or self.withdrawals != [(credit.account, credit.amount)]
+        ):
+            raise DomainValidationError(error)
+        (contract, statement), allocated = next(iter(self.allocations.items()))
+        # Allocations and recipients are keyed by live posting ID, not their order.
+        if statement != row["settlement_date"] or allocated != self.recipients:
+            raise DomainValidationError(error)
+        return contract
+
+
+def _payment_evidence(conn, p, loans, credits):
+    payments = defaultdict(Payment)
     for loan in loans.values():
         for entry in loan["allocations"]:
-            if entry["posting_date"] > as_of or entry["needs_relink"]:
+            if entry["posting_date"] > p.as_of_date or entry["needs_relink"]:
                 continue
             if entry["kind"] in ("interest", "regular_principal"):
-                owners[entry["transaction_id"]][
-                    loan["id"], entry["statement_date"]
-                ] += int(entry["allocated_amount"])
-    return owners
-
-
-def _settlement_postings(conn, debt):
-    transfers = set()
-    funding = defaultdict(list)
-    for txn, account, amount in conn.execute("""
-        SELECT txn_id, account_id, amount FROM postings WHERE txn_id IN
+                payment = payments[entry["transaction_id"]]
+                owner = loan["id"], entry["statement_date"]
+                allocated = payment.allocations.setdefault(owner, Counter())
+                allocated[entry["live_posting_id"]] += int(entry["allocated_amount"])
+    debt = loans[p.loan_id]["account_id"]
+    for posting, txn, account, amount in conn.execute("""
+        SELECT id, txn_id, account_id, amount FROM postings WHERE txn_id IN
         (SELECT transaction_id FROM commitment_allocations WHERE stage='settlement'
          UNION SELECT transaction_id FROM allocation_occurrences)"""):
-        if amount > 0 and account == debt:
-            transfers.add(txn)
+        payment = payments[txn]
+        if amount > 0:
+            payment.recipients[posting] = amount
+            if account == debt:
+                payment.repays_debt = True
         elif amount < 0:
-            funding[txn].append(account)
-    return transfers, funding
+            payment.withdrawals.append((account, -amount))
+    settlements = defaultdict(list)
+    for (schedule, txn, account), value in credits.items():
+        if value:
+            settlements[f"commitment/{schedule}"].append(
+                Settlement(txn, account, value)
+            )
+            payments[txn].claims += 1
+    return payments, settlements
 
 
-def _linked_payments(conn, p, loans, schedules, cash, paid):
-    # Cash credits identify the outflow, loan allocations its opposite legs.
+def _linked_payments(conn, p, loans, schedules, cash, paid, backdated):
     if not schedules:
         return {}, set()
-    owners = _payment_owners(loans, p.as_of_date)
-    transfers, funding = _settlement_postings(conn, loans[p.loan_id]["account_id"])
+    payments, settlements = _payment_evidence(conn, p, loans, cash.credits)
     stale = defaultdict(set)
-    for link in links(
-        conn, " WHERE l.stage='settlement' AND l.allocated_date<=?", (p.as_of_date,)
-    ):
-        if link["needs_relink"]:
+    for link in links(conn, " WHERE l.stage='settlement'"):
+        if link["needs_relink"] and (
+            link["allocated_date"] <= p.as_of_date
+            or link["transaction_id"] in backdated
+        ):
             stale[f"commitment/{link['commitment_id']}"].add(link["transaction_id"])
-    settlements = defaultdict(list)
-    claims = Counter()
-    for (schedule, txn, account), value in cash.credits.items():
-        if value:
-            settlements[f"commitment/{schedule}"].append((txn, account, value))
-            claims[txn] += 1
     unmatched = {
         stamp
-        for txn, entries in owners.items()
-        if not claims[txn]
-        for contract, stamp in entries
+        for payment in payments.values()
+        if not payment.claims
+        for contract, stamp in payment.allocations
         if contract == p.loan_id
     }
     pending = {
@@ -157,12 +231,15 @@ def _linked_payments(conn, p, loans, schedules, cash, paid):
         stamp = row["settlement_date"]
         day = date.fromisoformat(stamp)
         evidence = settlements[key]
-        transactions = stale[key] | {txn for txn, _, _ in evidence}
+        transactions = stale[key] | {credit.transaction for credit in evidence}
         if (
             row["source_kind"] == "manual"
             and transactions
             and stamp not in unmatched
-            and not any(txn in owners or txn in transfers for txn in transactions)
+            and not any(
+                payments[txn].allocations or payments[txn].repays_debt
+                for txn in transactions
+            )
         ):
             continue
         if stale[key]:
@@ -171,24 +248,17 @@ def _linked_payments(conn, p, loans, schedules, cash, paid):
         if amount == row["amount"] and not evidence:
             candidates[key] = row
             continue
-        error = f"{stamp} {key} 결제와 계약 명세의 분개 연결을 확인하세요"
-        contracts = set()
-        for txn, account, value in evidence:
-            allocation = owners[txn]
-            if (
-                len(allocation) != 1
-                or claims[txn] != 1
-                or account != row["account_id"]
-                or funding[txn] != [account]
-            ):
-                raise DomainValidationError(error)
-            (contract, statement), allocated = next(iter(allocation.items()))
-            if statement != stamp or allocated != value:
-                raise DomainValidationError(error)
-            contracts.add(contract)
+        error = (
+            f"{stamp} {key} 출금 전체와 명세의 원금·이자 분개가 일치하지 않습니다. "
+            "다른 지출을 분리하고 결제 연결을 확인하세요"
+        )
+        contracts = {
+            payments[credit.transaction].contract(credit, row, error)
+            for credit in evidence
+        }
         if (
             len(contracts) != 1
-            or sum(value for _, _, value in evidence) != row["amount"] - amount
+            or sum(credit.amount for credit in evidence) != row["amount"] - amount
         ):
             raise DomainValidationError(error)
         if p.loan_id not in contracts:
@@ -285,7 +355,8 @@ def payoff_preview(conn, sid, p):
     loan = loans.get(p.loan_id)
     if not loan or loan["account_grouped"]:
         raise DomainValidationError("말단 부채 계정의 계약을 확인하세요")
-    paid, warnings = _paid(conn, loan, p)
+    backdated = _backdated(conn, p.as_of_date)
+    paid, warnings = _paid(conn, loan, p, backdated)
     balances = SqliteLedgerQueries(conn).actual_krw_balances(start)
     close = sum(balances.get(key, 0) for key in selected)
     cash = cash_snapshot(conn, sid, start, end, selected)
@@ -294,8 +365,11 @@ def payoff_preview(conn, sid, p):
         raise DomainValidationError("기준일부터 적용할 금리 이력이 필요합니다")
     if p.extra > int(loan["closing_principal"]):
         raise DomainValidationError("추가 원금이 잔여 원금보다 큽니다")
-    schedules = _schedules(conn, p, loan["account_id"], dues, cash.sources.splits)
-    schedules, required = _linked_payments(conn, p, loans, schedules, cash, paid)
+    _check_held_plans(cash, selected, loan["account_id"], dues)
+    schedules = _schedules(conn, p, loan["account_id"], dues, cash.sources)
+    schedules, required = _linked_payments(
+        conn, p, loans, schedules, cash, paid, backdated
+    )
     options, skipped = _candidates(conn, p, loan, dues, cash, schedules, required)
     warnings.extend(skipped)
     inputs = dict(p.model_dump(), extra=str(p.extra), regular=str(p.regular))

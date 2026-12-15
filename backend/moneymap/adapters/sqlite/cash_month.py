@@ -203,7 +203,7 @@ def cash_month_report(
 def _sources(conn, selected):
     sources = CashSources()
     planned, postings = defaultdict(list), defaultdict(list)
-    for row in conn.execute("""SELECT s.*,c.account_id,c.source_id,c.title,c.source_kind,c.occurrence_date,
+    for row in conn.execute("""SELECT s.*,c.account_id,c.source_id,c.title,c.source_kind,c.occurrence_date,c.settlement_date,
         t.date planned_date, branch.name || ' · ' || t.description planned_title, r.request_id, r.payload_hash
         FROM commitment_sources s JOIN commitments c ON c.id=s.commitment_id
         LEFT JOIN transactions t ON t.id=s.planned_id LEFT JOIN scenarios branch ON branch.id=t.scenario_id
