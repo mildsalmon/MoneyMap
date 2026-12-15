@@ -9,6 +9,7 @@ import { TransactionForm, netWorthDelta } from "./TransactionForm";
 import { amountInput, applyPair, clearSavedDraft, editField, inputSaveGate, isCurrentLookup, itemKey, lookupToken, newDraft, validateDraft, type Draft, type LookupToken } from "./transactionInputState";
 import "./transaction-input.css";
 import { RecentInputs } from "./RecentInputs";
+import { EntryHintPanel } from "./EntryHints";
 
 type Lookup = { token: LookupToken; gen: number; undo: number; phase: "loading" | "ready" | "error" | "timeout" | "preserved" | "confirmed"; pair?: LastPair; filled?: ("debit" | "credit")[] };
 
@@ -156,13 +157,16 @@ export function TxnInput({ gen, refresh, inputUndoVersion, showToast, go }: View
     canSave={canSave} saving={saving} amountRef={amountRef} tags={tagsQuery.data ?? []}
     saveHint={waitingForRecall ? "계정 추천 확인 후 저장할 수 있습니다." : undefined}
     onComposingChange={value => { composingRef.current = value; setComposing(value); }}
-    recall={<div className="txn-recall" role="status">{recallText()}
+    recall={<><div className="txn-recall" role="status">{recallText()}
       {activeLookup?.phase === "ready" && activeLookup.pair?.status === "legacy_confirmation_required" && <button type="button" className="btn secondary" onClick={() => {
         change(d => applyPair(d, activeLookup.token, activeLookup.pair!, true)); updateLookup({ ...activeLookup, phase: "confirmed" });
       }}>이전 기록 확인 후 불러오기</button>}
       {activeLookup && ["error", "timeout", "preserved"].includes(activeLookup.phase) && <button type="button" className="btn secondary"
         onClick={() => change(d => ({ ...d, epoch: d.epoch + 1 }))}>계정 추천 다시 조회</button>}
-    </div>}
+    </div>
+      {key && draft.date && !composing && <EntryHintPanel key={gen} memo={key}
+        draft={draft} model={model} categories={categories.data} change={change} />}
+    </>}
     accountStatus={<>
       {accountQuery.error && <p role="alert">계정을 불러오지 못했습니다. {accountQuery.error} <button type="button" className="btn secondary" onClick={accountQuery.reload}>계정 다시 불러오기</button></p>}
       {!accountQuery.data && !accountQuery.error && !model.byId.size && <p role="status">계정 확인 중…</p>}
