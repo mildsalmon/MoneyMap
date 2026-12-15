@@ -19,7 +19,7 @@ from .fx_migration import migrate_fx
 from .salary_migration import migrate_salaries
 from .allocation_migration import migrate_allocations
 from .loan_migration import migrate_loans
-from .commitment_migration import migrate_commitments
+from .commitment_migration import migrate_commitments, migrate_planned_evidence
 from .living_categories import migrate_living_categories
 from .account_history import migrate_account_history
 from .lifecycle_migration import migrate_lifecycle
@@ -402,6 +402,7 @@ MIGRATIONS = (
     migrate_commitments,
     migrate_allocations,
     migrate_loans,
+    migrate_planned_evidence,
 )
 
 

@@ -16,7 +16,7 @@ from moneymap.domain.errors import DomainValidationError
 from moneymap.domain.projection import expand_events
 
 from .allocations import matches_destination, occurrence_postings, owners, targets
-from .commitment_sources import candidates, verified_planned_amount
+from .commitment_sources import candidates, verified_planned_identity
 from .krw_reporting import KRW_TRANSACTION
 from .projection import ProjectionInputReader
 from .reporting import SqliteLedgerQueries
@@ -184,7 +184,7 @@ def cash_month_report(
 def _sources(conn, selected):
     sources = CashSources()
     planned, postings = defaultdict(list), defaultdict(list)
-    for row in conn.execute("""SELECT s.*,c.account_id,c.amount identity_amount,c.title,c.source_kind,c.occurrence_date,
+    for row in conn.execute("""SELECT s.*,c.account_id,c.source_id,c.title,c.source_kind,c.occurrence_date,
         t.date planned_date, branch.name || ' · ' || t.description planned_title, r.request_id, r.payload_hash
         FROM commitment_sources s JOIN commitments c ON c.id=s.commitment_id
         LEFT JOIN transactions t ON t.id=s.planned_id LEFT JOIN scenarios branch ON branch.id=t.scenario_id
@@ -209,13 +209,7 @@ def _sources(conn, selected):
         postings[txn].append((account, amount))
     for txn, rows in planned.items():
         for source in rows:
-            if (
-                source["source_kind"] == "planned"
-                and not sources.aliases[source["commitment_id"]]
-            ):
-                source["identity_amount"] = verified_planned_amount(
-                    source, postings[txn]
-                )
+            source["identity"] = verified_planned_identity(source, postings[txn])
         bind_planned_legs(txn, postings[txn], rows, sources, selected)
     return sources
 

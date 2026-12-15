@@ -30,59 +30,95 @@ class CashEvent:
     aliases: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class PlannedIdentity:
+    account: int
+    amount: int
+    postings: tuple[tuple[int, int], ...]
+
+    @property
+    def credit(self):
+        return self.account, -self.amount
+
+    def matches_destination(self, target, debits):
+        if target is not None:
+            return len(debits) == 1 and debits[0][0] == target
+        original = [pair for pair in self.postings if pair[1] > 0]
+        return len(original) > 1 and sorted(debits) == original
+
+    def independent_credits(self, counts, unclaimed):
+        original = Counter(self.postings)
+        return {
+            pair
+            for pair, count in counts.items()
+            if pair != self.credit
+            and count == original[pair] == 1
+            and not (pair[1] == -self.amount and unclaimed[pair[1]] > 1)
+        }
+
+
 def bind_planned_legs(txn, postings, rows, sources, selected):
     """Rebind confirmed legs after an edit without trusting the old posting order."""
     debits = [(account, value) for account, value in postings if value > 0]
-    credits = [(account, -value) for account, value in postings if value < 0]
+    credits = [pair for pair in postings if pair[1] < 0]
     ambiguous = len(debits) > 1 and len(credits) > 1
     target = debits[0][0] if len(debits) == 1 else None
-    matched = set()
+    claims = Counter(row["identity"].credit for row in rows if row["identity"])
+    counts = Counter(credits)
+    matched, unresolved = set(), []
     for source in rows:
         key = source["commitment_id"]
-        funding = source["account_id"]
-        legs = [
-            index
-            for index, pair in enumerate(credits, 1)
-            if index not in matched and pair == (funding, source["identity_amount"])
-        ]
-        if not ambiguous and len(legs) == 1 and source["to_account_id"] == target:
-            matched.add(legs[0])
-            alias = f"planned/{txn}/{legs[0]}"
+        identity = source["identity"]
+        if (
+            identity
+            and not ambiguous
+            and counts[identity.credit] == claims[identity.credit] == 1
+            and (not identity.postings or identity.postings.count(identity.credit) == 1)
+            and source["planned_date"] == source["occurrence_date"]
+            and identity.matches_destination(source["to_account_id"], debits)
+        ):
+            matched.add(identity.credit)
+            alias = f"planned/{txn}/{credits.index(identity.credit) + 1}"
             sources.aliases[key].append(alias)
             sources.consumed.add(alias)
             if len(debits) > 1:
                 sources.splits[key] = debits
-            continue
+        else:
+            unresolved.append(source)
 
+    unclaimed = Counter(pair[1] for pair in credits if pair not in matched)
+    for source in unresolved:
+        key = source["commitment_id"]
+        identity = source["identity"]
         if not any(
             alias.startswith(source["source_kind"] + "/")
             for alias in sources.aliases[key]
         ):
             sources.held.add(key)
-        affected = {funding, source["to_account_id"], target}
-        suspect = [
-            leg for leg, (account, _) in enumerate(credits, 1) if account == funding
-        ]
-        if (
-            not suspect
-            and key not in sources.held
-            and target == source["to_account_id"]
-            and source["planned_date"] == source["occurrence_date"]
-        ):
-            suspect = [
-                leg
-                for leg, (_, amount) in enumerate(credits, 1)
-                if amount == source["identity_amount"]
-            ]
-        if target is not None and suspect:
-            for leg in suspect:
-                sources.consumed.add(f"planned/{txn}/{leg}")
-                affected.add(credits[leg - 1][0])
-        else:
+        affected = {source["account_id"], source["to_account_id"], target}
+        if identity:
+            affected.add(identity.account)
+            affected.update(
+                account for account, amount in identity.postings if amount > 0
+            )
+        if target is None:
             sources.consumed.add(f"planned/{txn}")
             affected.update(account for account, _ in postings)
+        else:
+            safe = matched
+            if (
+                identity
+                and target == source["to_account_id"]
+                and source["planned_date"] == source["occurrence_date"]
+            ):
+                safe = matched | identity.independent_credits(counts, unclaimed)
+            for leg, pair in enumerate(credits, 1):
+                if pair in safe:
+                    continue
+                sources.consumed.add(f"planned/{txn}/{leg}")
+                affected.add(pair[0])
         if not affected.isdisjoint(selected):
-            message = f"{source['title']}: 예정 거래의 출금 계정과 원본 분개를 확인하세요. 구분할 수 없는 분개 반영을 보류했습니다."
+            message = f"{source['title']}: 예정 거래의 출금 계정과 원본 분개, 입금 배분을 확인하세요. 구분할 수 없는 분개 반영을 보류했습니다."
             if key in sources.held:
                 sources.warnings.append(message)
             else:
@@ -162,6 +198,15 @@ def settlements(records, through, as_of, selected, sources):
         source = record["account_id"]
         target = sources.destinations.get(key)
         remaining = record["amount"]
+        aliases = tuple(sources.aliases.get(key, ()))
+        if record["source_kind"] == "planned" and not any(
+            alias.startswith("planned/") for alias in aliases
+        ):
+            if source is None or source in selected or target in selected:
+                warnings["warnings"].append(
+                    f"{record['title']}: 선택한 예정 거래가 없어 결제 반영을 보류했습니다. 출처를 확인하세요."
+                )
+            continue
         if record["review"]:
             if not (record["review"] | {source, target}).isdisjoint(selected):
                 warnings["warnings"].append(
@@ -210,7 +255,6 @@ def settlements(records, through, as_of, selected, sources):
             else:
                 if day[:7] == through[:7]:
                     warnings["scheduled"].append(item)
-                aliases = tuple(sources.aliases.get(key, ()))
                 if any(alias.startswith("installment/") for alias in aliases):
                     bills[date.fromisoformat(day), source, target] += remaining
                 changes.append(

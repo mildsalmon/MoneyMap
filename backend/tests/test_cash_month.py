@@ -755,6 +755,61 @@ def test_changed_alias_account_holds_only_possible_replacements(
     )
 
 
+@pytest.mark.parametrize(
+    "amount,confirmed", [(29, True), (30, True), (29, False), (30, False)]
+)
+@pytest.mark.parametrize("extra", [False, True])
+def test_changed_alias_cannot_borrow_an_independent_credit(
+    client, amount, confirmed, extra
+):
+    accounts = setup(client)
+    bank = accounts["cash"]
+    changed, other, small = [
+        account(client, name, "asset") for name in ("변경", "독립", "소액")
+    ]
+    sid = create(client)["id"]
+    card_rule(client, accounts, start_date="2026-02-10")
+    credits = [(bank, -30), (other, -amount)]
+    if extra:
+        credits.append((small, -4))
+    path, change = add_plan(
+        client, sid, *credits, (accounts["card"], 30 + amount + 4 * extra)
+    )
+    freeze(client, bank, "recurring_rule", day="2026-02-15")
+    if confirmed:
+        freeze(client, other, "planned", amount, "2026-02-17")
+    postings = change["postings"]
+    postings[0].update(account_id=changed, amount=-31)
+    postings[-1]["amount"] += 1
+    if extra:
+        postings.reverse()
+    assert client.put(path, json=change).is_success
+    held = read(client, [changed], sid)
+    assert held["scenario"]["closing_balance"] == "0"
+    assert held["warnings"] and not cash_events(client, sid, [changed])
+    selected = [bank, changed, other]
+    result = read(client, selected, sid)
+    assert result["scenario"]["closing_balance"] == str(-30 - amount)
+    assert result["scenario"]["first_shortage_date"] == (
+        "2026-02-15" if confirmed else "2026-02-10"
+    )
+    assert result == read(client, selected, sid)
+    independent = read(client, [other], sid)
+    assert independent["scenario"]["closing_balance"] == str(-amount)
+    assert not independent["warnings"]
+    if extra:
+        assert read(client, [small], sid)["scenario"]["closing_balance"] == "-4"
+        assert not read(client, [small], sid)["warnings"]
+    events = cash_events(client, sid, selected)
+    assert [
+        (event.date.day, event.confirmed, event.assumptions) for event in events
+    ] == (
+        [(15, -30, 0), (17, -amount, 0)]
+        if confirmed
+        else [(10, 0, -amount), (15, -30, 0)]
+    )
+
+
 def test_changed_alias_holds_only_its_own_funding_leg(client):
     accounts = setup(client)
     bank, other = accounts["cash"], account(client, "저축", "asset")
@@ -890,6 +945,49 @@ def test_deleted_rule_requires_direction_or_linked_occurrence(client, posted):
         assert read(client, [bank])["baseline"]["closing_balance"] == "0"
 
 
+@pytest.mark.parametrize("edit", ["destination", "amount", "order"])
+def test_confirmed_split_requires_original_destinations_and_shares(client, edit):
+    bank, first, second, other = [
+        account(client, name, "asset") for name in ("은행", "가", "나", "다")
+    ]
+    sid = create(client)["id"]
+    path, change = add_plan(client, sid, (bank, -7), (first, 4), (second, 3))
+    freeze(client, bank, "planned", 7, "2026-02-15")
+    save(
+        client,
+        schedule(
+            account_id=other,
+            amount="3",
+            due_date="2026-02-16",
+            settlement_date="2026-02-16",
+        ),
+    )
+    postings = change["postings"]
+    if edit == "destination":
+        postings[1]["account_id"] = other
+    elif edit == "amount":
+        postings[1]["amount"], postings[2]["amount"] = 3, 4
+    else:
+        postings.reverse()
+    assert client.put(path, json=change).is_success
+    for scenario in [1, sid]:
+        result = read(client, [other], scenario)
+        assert result["baseline"] == result["scenario"]
+        assert result["scenario"]["closing_balance"] == "-3"
+        assert result["scenario"]["first_shortage_date"] == "2026-02-16"
+        assert bool(result["warnings"]) == (edit == "destination")
+        assert [
+            event.confirmed for event in cash_events(client, scenario, [other])
+        ] == [-3]
+        original = read(client, [first], scenario)
+        assert original["scenario"]["closing_balance"] == (
+            "4" if edit == "order" else "0"
+        )
+        assert bool(original["warnings"]) == (edit != "order")
+        assert not cash_events(client, scenario, [bank, first, second])
+        assert result == read(client, [other], scenario)
+
+
 def test_split_destinations_move_with_their_single_credit(client):
     bank, savings, cash = [
         account(client, name, "asset") for name in ("은행", "저축", "현금")
@@ -974,6 +1072,69 @@ def test_confirmed_plan_identified_by_funding_account_after_reordering(client):
     postings[1]["amount"], postings[2]["amount"] = -8, 12
     assert client.put(f"{path}/{txn}", json=body | dict(scenario_version=3)).is_success
     assert read(client, [bank], sid)["warnings"]
+
+
+@pytest.mark.parametrize("kind", ["planned", "recurring_rule"])
+def test_deleted_selected_plan_is_not_replaced_by_rule_alias(client, kind):
+    accounts = setup(client)
+    bank = accounts["cash"]
+    sid = create(client)["id"]
+    card_rule(client, accounts, start_date="2026-02-10")
+    path, _ = add_plan(client, sid, (bank, -30), (accounts["card"], 30))
+    freeze(client, bank, kind, day="2026-02-15")
+    assert client.delete(path, headers={"If-Match": f'"scenario-{sid}-v2"'}).is_success
+    for scenario in [1, sid]:
+        result = read(client, [bank], scenario)
+        assert result["scenario"]["closing_balance"] == (
+            "0" if kind == "planned" else "-30"
+        )
+        assert bool(result["warnings"]) == (kind == "planned")
+
+
+@pytest.mark.parametrize("edit", ["schedule_only", "plan_first", "schedule_first"])
+def test_selected_plan_not_rule_controls_group_identity(client, edit):
+    accounts = setup(client)
+    bank = accounts["cash"]
+    sid = create(client)["id"]
+    card_rule(client, accounts, start_date="2026-02-10")
+    path, change = add_plan(client, sid, (bank, -30), (accounts["card"], 30))
+    receipt = freeze(client, bank, "planned", day="2026-02-15")
+    change["postings"][0]["amount"], change["postings"][1]["amount"] = -31, 31
+    if edit == "plan_first":
+        assert client.put(path, json=change).is_success
+    receipt = save(
+        client,
+        schedule(
+            **receipt,
+            account_id=bank,
+            amount="31",
+            due_date="2026-02-10",
+            settlement_date="2026-02-15",
+        ),
+    )
+    if edit == "schedule_first":
+        assert client.put(path, json=change).is_success
+    for day, payment, remaining in [(2, 0, 31), (3, 10, 21), (4, 21, 0)]:
+        if payment:
+            txn = transaction(
+                client, accounts["card"], bank, payment, date=f"2026-02-0{day}"
+            )
+            receipt = link_cash(client, receipt, txn, payment)
+        expected = remaining if edit == "schedule_only" else 0
+        assert report(client, month="2026-02")["cash"] == (
+            {"2026-02-15": str(remaining)} if remaining else {}
+        )
+        result = read(client, [bank], sid, as_of_date=f"2026-02-0{day}")
+        assert result["baseline"] == result["scenario"]
+        assert result["scenario"]["closing_balance"] == str(remaining - 31 - expected)
+        assert bool(result["warnings"]) == (edit != "schedule_only")
+        events = cash_events(client, sid, [bank], day)
+        assert [event.confirmed for event in events] == (
+            [-expected] if expected else []
+        )
+        if expected:
+            assert len(events[0].aliases) == 2 and events[0].date.day == 15
+        assert result == read(client, [bank], sid, as_of_date=f"2026-02-0{day}")
 
 
 def test_confirmed_amount_edit_keeps_original_plan_identity(client):
