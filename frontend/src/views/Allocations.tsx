@@ -11,6 +11,7 @@ const labels = { spending: "소비", savings: "저축", investment: "투자", de
 type Purpose = keyof typeof labels;
 type Amount = string | null;
 type Row = {
+  status: string;
   version: number;
   target_ratio: Amount;
   target_amount: Amount;
@@ -36,6 +37,15 @@ type Report = {
   period: string[];
   expense_accounts: { id: number; name: string }[];
   accounts: { id: number; name: string; type: string; archived: number }[];
+  payment_reviews: {
+    status: "needs_review";
+    commitment_id: number;
+    transaction_id: number;
+    account_id: number;
+    bill_month: string;
+    payment_month: string;
+    amount: string;
+  }[];
   plans: { id: number; title: string; amount: string; purposes: Purpose[]; status: string }[];
 };
 type Draft = {
@@ -50,6 +60,7 @@ type Draft = {
 function validReport(data: Report) {
   const integer = (v: unknown) => typeof v === "string" && /^-?\d+$/.test(v);
   const decimal = (v: unknown) => v === null || (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v));
+  const month = (v: unknown) => typeof v === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
   const ids = (v: unknown) => Array.isArray(v) && v.every(Number.isSafeInteger);
   if (
     !data?.rows ||
@@ -67,6 +78,15 @@ function validReport(data: Report) {
         typeof a.type === "string" &&
         [0, 1].includes(a.archived),
     ) ||
+    !Array.isArray(data.payment_reviews) ||
+    !data.payment_reviews.every(
+      (r) =>
+        r?.status === "needs_review" &&
+        [r.commitment_id, r.transaction_id, r.account_id].every(Number.isSafeInteger) &&
+        month(r.bill_month) &&
+        month(r.payment_month) &&
+        integer(r.amount),
+    ) ||
     !Array.isArray(data.plans) ||
     !data.plans.every(
       (p) =>
@@ -83,6 +103,7 @@ function validReport(data: Report) {
     const r = data.rows[key];
     return (
       r &&
+      typeof r.status === "string" &&
       Number.isSafeInteger(r.version) &&
       Number.isSafeInteger(r.confirmed_months) &&
       ids(r.account_ids) &&
@@ -137,7 +158,9 @@ export function Allocations({ gen }: { gen: number }) {
   const unsettled = data?.plans.filter(
     (p) => ["pending_duplicate", "pending_unmapped"].includes(p.status) && p.amount !== "0",
   );
-  const review = data?.plans.filter((p) => p.status === "needs_review");
+  const review = data?.plans.filter(
+    (p) => p.status === "needs_review" && !data.payment_reviews.some((r) => r.commitment_id === p.id),
+  );
 
   function editor(edit: Draft, row: Row) {
     const goal = edit.goal ?? { ratio: row.target_ratio !== null, value: row.target_ratio ?? row.target_amount ?? "" };
@@ -368,9 +391,23 @@ export function Allocations({ gen }: { gen: number }) {
             거래로 연결됩니다. 계정명을 누르면 해당 계정만 볼 수 있습니다.
           </p>
           <p>
-            {data.period[0]} ~ {month} · 목표를 저장한 달은 0원도 평균에 포함합니다. 미설정·계정 중복 월은 제외합니다.
+            {data.period[0]} ~ {month} · 목표를 저장한 달은 확인된 0원도 평균에 포함합니다. 목표가 없거나 확인이 필요한
+            달은 제외합니다.
           </p>
           {data.income === "0" && <p>기준 소득이 0원이어서 비율을 계산할 수 없습니다.</p>}
+          {data.payment_reviews.map((r) => (
+            <div role="alert" key={r.commitment_id + "-" + r.transaction_id}>
+              <p>
+                할부 배분 확인 필요 · {name(r.account_id)} · {r.bill_month} 청구 · {r.payment_month} 납부 #
+                {r.transaction_id} {won(r.amount)}
+              </p>
+              <p>원금과 비용을 구분할 때까지 이 금액은 실적에서 빼고 납부월은 원금 상환 월평균에서 제외합니다.</p>
+              <div className="allocation-links">
+                <Link to="/installments">할부 배분 확인</Link>
+                <Link to={"/rules/commitments?month=" + r.bill_month}>청구 일정 확인</Link>
+              </div>
+            </div>
+          ))}
           {!!review?.length && (
             <p role="alert">
               납부 확인 필요 · {review.map((p) => p.title + " #" + p.id).join(", ")} · 이전 일정의 납부 이력이 불분명해
@@ -397,6 +434,9 @@ export function Allocations({ gen }: { gen: number }) {
               return (
                 <article key={p} data-purpose={p}>
                   <h2>{labels[p]}</h2>
+                  {r.status === "needs_review" && (
+                    <p>상환액 확인 중 · 아래 실적과 미배분액에는 확인된 금액만 반영합니다.</p>
+                  )}
                   {r.duplicates.length > 0 && (
                     <p role="alert">중복 보류 · {r.duplicates.map(name).join(", ")} · 한 목적에만 남겨 주세요.</p>
                   )}

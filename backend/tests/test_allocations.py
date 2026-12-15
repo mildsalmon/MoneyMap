@@ -1036,11 +1036,22 @@ def test_v18_review_compares_frozen_amount_to_statement_including_costs(
 
 
 @pytest.mark.parametrize(
-    "choice", ["installment", "planned", "recurring_rule", "unrelated"]
+    "choice,split",
+    [
+        ("installment", None),
+        ("planned", None),
+        ("recurring_rule", None),
+        ("unrelated", None),
+        ("installment", "same"),
+        ("installment", "two"),
+        ("installment", "both_sides"),
+        ("unrelated", "two"),
+    ],
 )
-def test_v18_detached_rule_when_other_alias_was_chosen(monkeypatch, choice):
+def test_v18_detached_rule_when_other_alias_was_chosen(monkeypatch, choice, split):
     from fastapi.testclient import TestClient
     from test_actual_rule_editing import at
+    from test_transaction_edit import body, put
 
     at(monkeypatch, "2026-01-20")
     with monkeypatch.context() as patch:
@@ -1078,6 +1089,21 @@ def test_v18_detached_rule_when_other_alias_was_chosen(monkeypatch, choice):
                 duplicate=choice != "unrelated",
             )
             (tx,) = c.post("/api/materialize").json()["transactions"]
+            if split:
+                current = detail(c, tx["id"])
+                change = body(current)
+                legs = change["postings"]
+                next(p for p in legs if p["amount"] < 0)["amount"] = -10
+                cash = (
+                    a["cash"]
+                    if split == "same"
+                    else test_api.make_account(c, "다른 은행", "asset")
+                )
+                legs.append(dict(account_id=cash, amount=-20))
+                if split == "both_sides":
+                    next(p for p in legs if p["amount"] > 0)["amount"] = 15
+                    legs.append(dict(account_id=destination, amount=15))
+                assert put(c, current, change).is_success
             assert c.delete(f"/api/rules/{rid}").is_success
             patch.undo()
             with closing(connect(c.app.state.db_path)) as db:
@@ -1090,8 +1116,9 @@ def test_v18_detached_rule_when_other_alias_was_chosen(monkeypatch, choice):
             else:
                 assert result["plans"][0]["status"] == "needs_review"
                 assert result["rows"]["debt_principal"]["pending_planned"] == "0"
-                apply_payment(c, plan, tx["id"], 30)
-                assert report(c)["plans"][0]["status"] == "confirmed"
+                if not split:
+                    apply_payment(c, plan, tx["id"], 30)
+                    assert report(c)["plans"][0]["status"] == "confirmed"
             assert result["unallocated"] == "-30"
 
 
@@ -1212,4 +1239,140 @@ def test_refund_to_another_account_preserves_principal(client, mode):
     assert installments.allocate(client, txn["id"], [(item, 30)]).is_success
     assert_card_balance(
         client, spending=-10, costs=0, principal=30, remaining=0, balance=-20
+    )
+
+
+def test_payment_review_follows_posting_month_and_excludes_only_unconfirmed_values(
+    client,
+):
+    from test_installment_costs import split, statement_purchase
+
+    a, item = statement_purchase(client, date="2025-12-15", first_due_date="2026-01-10")
+    plan = choose_alias(client, "installment")
+    other = test_api.make_account(client, "다른 카드", "liability")
+    for month in ["2026-01", "2026-02", "2026-03"]:
+        save(client, target("debt_principal", a["card"], other, month=month))
+    charge = transfer(client, a["interest"], a["card"], 600)
+    assert split(client, charge["id"], "charge", item, interest=600).is_success
+    payment = transfer(client, a["card"], a["cash"], 5000, day="2026-02-02")
+    apply_payment(client, plan, payment["id"], 5000)
+    jan = report(client)
+    assert jan["plans"][0]["status"] == "needs_review"
+    feb = report(client, month="2026-02", months=2)
+    debt = feb["rows"]["debt_principal"]
+    assert debt["status"] == "needs_review"
+    assert debt["confirmed_months"] == 1
+    assert debt["average"] == "0"
+    assert feb["plans"] == []
+    assert (
+        feb["payment_reviews"]
+        == jan["payment_reviews"]
+        == [
+            dict(
+                status="needs_review",
+                commitment_id=plan["id"],
+                transaction_id=payment["id"],
+                account_id=a["card"],
+                bill_month="2026-01",
+                payment_month="2026-02",
+                amount="5000",
+            )
+        ]
+    )
+    single = report(client, month="2026-02", months=1)["rows"]["debt_principal"]
+    assert single["confirmed_months"] == 0 and single["average"] is None
+    assert single["account_averages"] == {str(a["card"]): None, str(other): "0"}
+    transfer(client, other, a["cash"], 20, day="2026-02-05")
+    transfer(client, a["card"], a["cash"], 60, day="2026-03-02")
+    march = report(client, month="2026-03", months=3)
+    row = march["rows"]["debt_principal"]
+    assert march["payment_reviews"] == []
+    assert row["confirmed_months"] == 2 and row["average"] == "30"
+    assert row["account_averages"][str(a["card"])] == "30"
+    assert split(
+        client,
+        payment["id"],
+        "billed_payment",
+        item,
+        amount=4400,
+        interest=600,
+        interest_charge_id=charge["id"],
+    ).is_success
+    fixed = report(client, month="2026-02", months=2)
+    assert fixed["payment_reviews"] == []
+    restored = fixed["rows"]["debt_principal"]
+    assert restored["status"] == "confirmed"
+    assert restored["confirmed_months"] == 2 and restored["average"] == "2210"
+
+
+@pytest.mark.parametrize(
+    "first,amount,remaining_cost",
+    [("interest", 600, 100), ("fee", 100, 600), ("interest", 250, 450)],
+)
+def test_scheduled_direct_cost_matches_statement_once(
+    client, first, amount, remaining_cost
+):
+    from test_installment_costs import split, statement_purchase
+
+    a, item = statement_purchase(client, date="2025-12-15", first_due_date="2026-01-10")
+    plan = choose_alias(client, "installment")
+    save(client, target("debt_principal", a["card"]))
+    tx = transfer(client, a[first], a["cash"], amount)
+    plan = apply_payment(client, plan, tx["id"], amount)
+    for allocated in (0, amount // 2, amount):
+        if allocated:
+            assert split(
+                client, tx["id"], "payment", item, **{first: allocated}
+            ).is_success
+        assert_card_balance(
+            client,
+            spending=amount,
+            costs=remaining_cost,
+            principal=0,
+            remaining=10000,
+            balance=-10700,
+        )
+    other = "fee" if first == "interest" else "interest"
+    direct = 100 if other == "fee" else 600
+    next_tx = transfer(client, a[other], a["cash"], direct)
+    apply_payment(client, plan, next_tx["id"], direct)
+    assert_card_balance(
+        client,
+        spending=amount + direct,
+        costs=remaining_cost - direct,
+        principal=0,
+        remaining=10000,
+        balance=-10700,
+    )
+
+
+def test_scheduled_multiple_direct_costs_with_partial_principal(client):
+    from test_installment_costs import split, statement_purchase
+
+    a, item = statement_purchase(client, date="2025-12-15", first_due_date="2026-01-10")
+    plan = choose_alias(client, "installment")
+    save(client, target("debt_principal", a["card"]))
+    fee = transfer(client, a["fee"], a["cash"], 100)
+    plan = apply_payment(client, plan, fee["id"], 100)
+    tx = client.post(
+        "/api/transactions",
+        json=dict(
+            date="2026-01-10",
+            description="원금 일부와 이자 납부",
+            postings=[
+                dict(account_id=a["interest"], amount=600),
+                dict(account_id=a["cash"], amount=-4600),
+                dict(account_id=a["card"], amount=4000),
+            ],
+        ),
+    ).json()
+    apply_payment(client, plan, tx["id"], 4600)
+    assert_card_balance(
+        client, spending=700, costs=0, principal=4000, remaining=6000, balance=-10700
+    )
+    assert split(
+        client, tx["id"], "payment", item, amount=2000, interest=300
+    ).is_success
+    assert_card_balance(
+        client, spending=700, costs=0, principal=4000, remaining=6000, balance=-10700
     )

@@ -1,6 +1,6 @@
 import hashlib
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from moneymap.app_services.scenarios import now
 from moneymap.domain.allocation import (
@@ -216,23 +216,40 @@ PAYMENT_SCOPE = """(substr(c.due_date,1,7)=:month OR c.id IN (
 
 @dataclass(frozen=True)
 class Bill:
+    bill_month: str
     card: int
     principal: int
     booked: int
-    unbooked: int
-    expenses: frozenset[int]
+    costs: dict[int, int]
+
+    @property
+    def unbooked(self):
+        return sum(self.costs.values())
 
     def after_payment(self, amount, debits):
-        """A full card debit plus separately posted direct costs has a unique split."""
-        on_card = self.principal + self.booked
-        direct = amount - on_card
+        """Direct expenses pay their own component. A partial card debit
+        with both principal and prebooked costs needs an explicit split."""
+        on_card = debits[self.card]
+        remaining = {
+            account: due - debits[account] for account, due in self.costs.items()
+        }
+        direct = self.unbooked - sum(remaining.values())
+        if amount != on_card + direct or any(value < 0 for value in remaining.values()):
+            return None
+        if on_card > self.principal + self.booked:
+            return None
         if (
-            debits[self.card] != on_card
-            or not 0 <= direct <= self.unbooked
-            or direct != sum(debits[i] for i in self.expenses)
+            self.booked
+            and self.principal
+            and 0 < on_card < self.principal + self.booked
         ):
             return None
-        return Bill(self.card, 0, 0, self.unbooked - direct, self.expenses)
+        return replace(
+            self,
+            principal=max(0, self.principal - on_card),
+            booked=self.booked - max(0, on_card - self.principal),
+            costs=remaining,
+        )
 
 
 def generated_credits(conn, scope, mapped, rows):
@@ -288,8 +305,10 @@ def installment_credits(conn, scope):
     credits = Counter()
     balances = {}
     entries = defaultdict(list)
+    allocated = defaultdict(Counter)
     for entry in conn.execute(
-        f"""SELECT s.commitment_id,p.cash_account_id,p.card_account_id,a.*
+        f"""SELECT s.commitment_id,p.cash_account_id,p.card_account_id,
+                   p.interest_account_id,p.fee_account_id,a.*
         FROM commitment_sources s JOIN commitments c ON c.id=s.commitment_id
         JOIN installments i ON i.id=s.installment_id
         JOIN installment_plans p ON p.id=i.plan_id
@@ -301,6 +320,19 @@ def installment_credits(conn, scope):
         entries[plan].append(entry)
         if entry["kind"] in ("payment", "billed_payment"):
             account = entry["cash_account_id"]
+            # The implicit credit is net of explicit allocations. Match it
+            # against the same residual debit legs, even for a partial split.
+            debits = allocated[entry["transaction_id"]]
+            card = entry["card_account_id"]
+            debits[card] += entry["amount"]
+            for key in ("interest", "fee"):
+                if entry[key]:
+                    debit = (
+                        card
+                        if entry[f"{key}_charge_id"]
+                        else entry[f"{key}_account_id"]
+                    )
+                    debits[debit] += entry[key]
         elif entry["kind"] in ("refund", "charge_refund"):
             account = entry["card_account_id"]
         else:
@@ -310,7 +342,7 @@ def installment_credits(conn, scope):
         )
 
     for row in conn.execute(
-        f"""SELECT s.commitment_id,i.principal,p.card_account_id,
+        f"""SELECT s.commitment_id,c.due_date,i.principal,p.card_account_id,
                    p.interest_account_id,p.fee_account_id,b.*
         FROM commitment_sources s
         JOIN commitments c ON c.id=s.commitment_id JOIN installments i ON i.id=s.installment_id
@@ -326,15 +358,17 @@ def installment_credits(conn, scope):
         balance = row_balances(row["principal"], statement, entries[plan])
         unbooked = balance["unbooked_interest"] + balance["unbooked_fee"]
         balances[plan] = Bill(
+            bill_month=row["due_date"][:7],
             card=row["card_account_id"],
             principal=balance["remaining"],
             booked=balance["unpaid_total"] - balance["remaining"] - unbooked,
-            unbooked=unbooked,
-            expenses=frozenset(
-                {row["interest_account_id"], row["fee_account_id"]} - {None}
-            ),
+            costs={
+                row[f"{key}_account_id"]: balance[f"unbooked_{key}"]
+                for key in ("interest", "fee")
+                if row[f"{key}_account_id"] is not None
+            },
         )
-    return credits, balances
+    return credits, balances, allocated
 
 
 def payment_credits(conn, scope, generated, installments):
@@ -381,39 +415,51 @@ def payment_credits(conn, scope, generated, installments):
     return paid, {(plan, txn) for plan, txn, _ in prior}, implicit
 
 
-def match_charges(conn, bills, implicit):
-    """Attribute only an unambiguous card payment to a prebooked cost."""
+def match_charges(conn, bills, implicit, allocated):
+    """Apply each implicit payment to the matching statement components."""
     candidates = {
         plan: implicit[plan]
         for plan, bill in bills.items()
-        if bill.booked and implicit[plan]
+        if (bill.booked or bill.unbooked) and implicit[plan]
     }
     txns = list({txn for payments in candidates.values() for txn in payments})
     debits = defaultdict(Counter)
+    months = {}
     for start in range(0, len(txns), 500):
         batch = txns[start : start + 500]
         params = ",".join("?" for _ in batch)
-        for txn, account, value in conn.execute(
-            f"SELECT txn_id,account_id,amount FROM postings WHERE txn_id IN ({params}) AND amount>0",
+        for txn, account, value, date in conn.execute(
+            f"""SELECT p.txn_id,p.account_id,p.amount,t.date FROM postings p
+                JOIN transactions t ON t.id=p.txn_id
+                WHERE p.txn_id IN ({params}) AND p.amount>0""",
             batch,
         ):
+            months[txn] = date[:7]
             debits[txn][account] += value
     excluded = Counter()
-    review = set()
+    review = []
     for plan, payments in candidates.items():
-        bill = bills[plan]
-        # Partial payments can have several valid principal/interest splits.
-        # An explicit installment allocation is required to distinguish them.
-        if len(payments) == 1:
-            ((txn, amount),) = payments.items()
-            remaining = bill.after_payment(amount, debits[txn])
+        for txn, amount in payments.items():
+            bill = bills[plan]
+            available = debits[txn] - allocated[txn]
+            remaining = bill.after_payment(amount, available)
             if remaining is not None:
-                excluded[txn, bill.card] += bill.booked
+                excluded[txn, bill.card] += bill.booked - remaining.booked
                 bills[plan] = remaining
                 continue
-        review.add(plan)
-        for txn, amount in payments.items():
-            excluded[txn, bill.card] += min(debits[txn][bill.card], amount)
+            withheld = min(available[bill.card], amount)
+            excluded[txn, bill.card] += withheld
+            review.append(
+                dict(
+                    status="needs_review",
+                    commitment_id=plan,
+                    transaction_id=txn,
+                    payment_month=months[txn],
+                    bill_month=bill.bill_month,
+                    account_id=bill.card,
+                    amount=str(withheld),
+                )
+            )
     return excluded, review
 
 
@@ -429,9 +475,10 @@ def planned(conn, start, month, rows):
         today=now().date().isoformat(),
     )
     generated, review = generated_credits(conn, scope, mapped, rows)
-    installments, balances = installment_credits(conn, scope)
+    installments, balances, allocated = installment_credits(conn, scope)
     paid, prior, implicit = payment_credits(conn, scope, generated, installments)
-    excluded, ambiguous = match_charges(conn, balances, implicit)
+    excluded, payment_reviews = match_charges(conn, balances, implicit, allocated)
+    ambiguous = {r["commitment_id"] for r in payment_reviews}
     review.update(
         row[0] for row in conn.execute("SELECT commitment_id FROM allocation_review")
     )
@@ -489,7 +536,7 @@ def planned(conn, start, month, rows):
                 status=status,
             )
         )
-    return plans, pending, excluded
+    return plans, pending, excluded, payment_reviews
 
 
 def installment_debits(conn, start, month):
@@ -580,7 +627,11 @@ def allocation_report(conn, month, income_basis, rounding, months):
     refunds.subtract(reversals)
     history = {key: targets(conn, key) for key in period}
     rows = history[month]
-    plans, pending, booked = planned(conn, period[0], month, rows)
+    plans, pending, booked, payment_reviews = planned(conn, period[0], month, rows)
+    uncertain = defaultdict(set)
+    for item in payment_reviews:
+        if item["amount"] != "0":
+            uncertain[item["payment_month"]].add(item["account_id"])
     excluded.update(booked)
     for key in period:
         liabilities = set(history[key]["debt_principal"]["account_ids"])
@@ -590,6 +641,9 @@ def allocation_report(conn, month, income_basis, rounding, months):
             )
         )
         monthly_actuals(history[key], net[key], spending[key])
+        debt = history[key]["debt_principal"]
+        if liabilities & uncertain[key] and debt["status"] == "confirmed":
+            debt["status"] = "needs_review"
     balance = income
     for purpose, row in rows.items():
         confirmed = [
@@ -598,7 +652,15 @@ def allocation_report(conn, month, income_basis, rounding, months):
         row["average"] = average([r["actual"] for r in confirmed])
         row["confirmed_months"] = len(confirmed)
         row["account_averages"] = {
-            i: average([int(r["net"][i]) for r in confirmed if i in r["net"]])
+            i: average(
+                [
+                    int(m[purpose]["net"][i])
+                    for key, m in history.items()
+                    if m[purpose]["status"] in ("confirmed", "needs_review")
+                    and i in m[purpose]["net"]
+                    and i not in uncertain[key]
+                ]
+            )
             for i in row["net"]
         }
         balance -= row["actual"] + pending[purpose]
@@ -611,6 +673,9 @@ def allocation_report(conn, month, income_basis, rounding, months):
         unallocated=str(balance),
         rows=rows,
         plans=plans,
+        payment_reviews=[
+            r for r in payment_reviews if month in (r["payment_month"], r["bill_month"])
+        ],
         accounts=[dict(a) for a in conn.execute(ELIGIBLE)],
         expense_accounts=[
             dict(id=i, name=name) for i, name in expense_accounts.items()

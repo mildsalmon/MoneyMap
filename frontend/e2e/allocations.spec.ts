@@ -364,3 +364,131 @@ test("저장 시간 초과 후 잠금을 풀고 같은 요청 번호로 재시�
   await page.getByRole("button", { name: "거래 내역", exact: true }).click();
   await expect(page).toHaveURL(/\/transactions/);
 });
+
+test("납부월에서 할부 배분 보류를 확인하고 할부 관리로 이동한다", async ({ page, request }, info) => {
+  const year = 1974 + info.repeatEachIndex;
+  const bill = year + "-01",
+    paid = year + "-02";
+  const tag = "확인" + Date.now();
+  const get = async (path: string) => (await request.get(base + path)).json();
+  const post = async (path: string, data: object) => {
+    const response = await request.post(base + path, { data });
+    expect(response.ok(), await response.text()).toBeTruthy();
+    return response.json();
+  };
+  const account = async (name: string, type = "expense") => (await post("/accounts", { name: tag + name, type })).id;
+  const card = await account("카드", "liability"),
+    cash = await account("은행", "asset"),
+    interest = await account("이자");
+  const envelope = async () => ({
+    request_id: crypto.randomUUID(),
+    expected_revision: (await get("/installments")).revision,
+  });
+  const purchase = await post("/installments", {
+    ...(await envelope()),
+    date: year - 1 + "-12-15",
+    description: tag,
+    debit_account_id: await account("제품"),
+    card_account_id: card,
+    cash_account_id: cash,
+    principal: 20000,
+    months: 2,
+    first_due_date: bill + "-10",
+    interest_account_id: interest,
+    fee_account_id: await account("수수료"),
+    statement: [
+      { principal: 10000, interest: 600, fee: 100 },
+      { principal: 10000, interest: 0, fee: 0 },
+    ],
+  });
+  const txns: number[] = [];
+  const transfer = async (month: string, debit: number, credit: number, amount: number) => {
+    const tx = await post("/transactions", {
+      description: tag,
+      date: month + "-02",
+      postings: [
+        { account_id: debit, amount },
+        { account_id: credit, amount: -amount },
+      ],
+    });
+    txns.push(tx.id);
+    return tx.id;
+  };
+  try {
+    const plans = (await get("/installments")).plans;
+    const item = plans.find((p: { id: number }) => p.id === purchase.id).installments[0].id;
+    const url = "/commitments?month=" + bill;
+    const group = (await get(url)).candidates.find((g: { options: { key: string }[] }) =>
+      g.options.some((o) => o.key === "installment/" + item),
+    );
+    const plan = await post("/commitments", {
+      request_id: crypto.randomUUID(),
+      version: 0,
+      month: bill,
+      token: group.token,
+      source_key: "installment/" + item,
+    });
+    for (const month of [bill, paid]) {
+      await post("/allocations", {
+        request_id: crypto.randomUUID(),
+        version: 0,
+        month,
+        purpose: "debt_principal",
+        account_ids: [card],
+        target_amount: "10000",
+      });
+    }
+    const charge = await transfer(bill, interest, card, 600);
+    const allocate = async (transaction_id: number, kind: string, allocation: object) => {
+      const data = {
+        ...(await envelope()),
+        transaction_id,
+        kind,
+        allocations: [{ installment_id: item, ...allocation }],
+      };
+      expect((await request.put(base + "/installments/allocations", { data })).ok()).toBeTruthy();
+    };
+    await allocate(charge, "charge", { amount: 0, interest: 600 });
+    const payment = await transfer(paid, card, cash, 5000);
+    const [leg] = (await get(url + "&transaction_id=" + payment)).postings;
+    await post("/commitments", {
+      ...plan,
+      request_id: crypto.randomUUID(),
+      stage: "payment",
+      allocated_amount: "5000",
+      transaction_id: payment,
+      posting_id: leg.posting_id,
+      transaction_version: leg.transaction_version,
+    });
+    const path = "/statistics/allocations?month=" + paid;
+    await page.goto(path);
+    const notice = page.getByRole("alert").filter({ hasText: tag + "카드" });
+    await expect(notice).toContainText(bill);
+    await expect(notice).toContainText(paid);
+    await expect(notice).toContainText("₩5,000");
+    await expect(notice.getByRole("link", { name: "청구 일정 확인" })).toHaveAttribute(
+      "href",
+      "/rules/commitments?month=" + bill,
+    );
+    const row = page.locator('[data-purpose="debt_principal"]');
+    await expect(row).toContainText("1개월 확인");
+    await expect(row).toContainText("상환액 확인 중");
+    await touch(page);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+    await notice.getByRole("link", { name: "할부 배분 확인" }).click();
+    await expect(page).toHaveURL(/\/installments$/);
+    await allocate(payment, "billed_payment", { amount: 4400, interest: 600, interest_charge_id: charge });
+    await page.goto(path);
+    await expect(row).toContainText("월평균₩2,200");
+    await expect(row).toContainText("2개월 확인");
+    await expect(notice).toHaveCount(0);
+  } finally {
+    for (const transaction_id of txns.reverse()) {
+      const data = { ...(await envelope()), transaction_id, kind: "payment", allocations: [] };
+      await request.put(base + "/installments/allocations", { data });
+      await request.delete(base + "/transactions/" + transaction_id);
+    }
+    await request.delete(base + "/installments/" + purchase.id, { data: await envelope() });
+    await request.delete(base + "/transactions/" + purchase.purchase_id);
+  }
+});
