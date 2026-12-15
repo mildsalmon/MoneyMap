@@ -127,16 +127,7 @@ def _unsettled(conn, as_of, generated, review):
             yield dict(row, amount=remaining, review=review.get(row["id"]))
 
 
-def cash_month_report(
-    conn, scenario_id: int, month: str, as_of_date: date, account_ids: list[int]
-):
-    if not conn.in_transaction:
-        raise RuntimeError("Cash month requires a read snapshot")
-    if month.startswith("0000") or month == "9999-12":
-        raise DomainValidationError("조회 월을 확인하세요")
-    first = date.fromisoformat(month + "-01")
-    last = first.replace(day=monthrange(first.year, first.month)[1])
-    selected = set(account_ids)
+def cash_accounts(conn, selected):
     accounts = [
         dict(row)
         for row in conn.execute("""
@@ -152,6 +143,20 @@ def cash_month_report(
     ]
     if selected.difference(row["id"] for row in accounts):
         raise DomainValidationError("사용 중인 원화 자산 말단 계정만 선택하세요")
+    return accounts
+
+
+def cash_month_report(
+    conn, scenario_id: int, month: str, as_of_date: date, account_ids: list[int]
+):
+    if not conn.in_transaction:
+        raise RuntimeError("Cash month requires a read snapshot")
+    if month.startswith("0000") or month == "9999-12":
+        raise DomainValidationError("조회 월을 확인하세요")
+    first = date.fromisoformat(month + "-01")
+    last = first.replace(day=monthrange(first.year, first.month)[1])
+    selected = set(account_ids)
+    accounts = cash_accounts(conn, selected)
     repo = ScenarioWriter(conn)
     scenario = get_scenario(repo, scenario_id)
     parent = scenario.base_scenario_id
@@ -275,6 +280,14 @@ def _hold_duplicates(conn, events, selected, sources, as_of, ancestors):
 
 def cash_month_events(conn, scenario_id, as_of_date, through, selected):
     """Return signed, replaceable cash events and notices within the caller's snapshot."""
+    changes, notices, _ = cash_projection(
+        conn, scenario_id, as_of_date, through, selected
+    )
+    return changes, notices
+
+
+def cash_projection(conn, scenario_id, as_of_date, through, selected):
+    """Keep the original projections for callers verifying replacement identities."""
     if not conn.in_transaction:
         raise RuntimeError("Cash month requires a read snapshot")
     selected = set(selected)
@@ -303,4 +316,4 @@ def cash_month_events(conn, scenario_id, as_of_date, through, selected):
         sources,
     )
     confirmed.extend(projected_changes(events, selected, sources.consumed, bills))
-    return sorted(confirmed, key=lambda event: event.date), warnings
+    return sorted(confirmed, key=lambda event: event.date), warnings, events

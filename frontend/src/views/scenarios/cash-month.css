@@ -27,3 +27,11 @@
 @media (max-width: 720px) {
   .cash-totals { grid-template-columns: minmax(0, 1fr); }
 }
+.payoff .cash-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); align-items: end; }
+.payoff label, .payoff :is(input, select) { min-width: 0; }
+.payoff :is(input, select) { width: 100%; min-height: 44px; font-size: 16px; }
+.payoff select { background: var(--surface); color: var(--ink); padding: 8px; border: 1px solid var(--line-strong); border-radius: 8px; }
+.payoff .cash-totals { margin-top: 12px; }
+.payoff > p { margin: 12px 0; line-height: 1.6; }
+.payoff .shortage { color: var(--danger); }
+.payoff input[inputmode="numeric"] { text-align: right; }

@@ -2,6 +2,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { loadCashMonth, type Notice, type Summary } from "../../api/cashMonth";
 import { fmtWon, todayIso } from "../../format";
 import { useQuery } from "./useQuery";
+import { Payoff } from "./Payoff";
 import "./cash-month.css";
 
 const won = (value: string | null) => value === null ? "—" : fmtWon(BigInt(value));
@@ -47,6 +48,7 @@ function Remaining({ date, rows }: { date: string; rows: Notice[] }) {
 export function CashMonth({ gen }: { gen: number }) {
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
+  const payoff = params.get("payoff") === "1";
   const today = todayIso();
   const month = params.get("month") ?? today.slice(0, 7);
   const asOf = params.get("as_of_date") ?? today;
@@ -54,14 +56,17 @@ export function CashMonth({ gen }: { gen: number }) {
   function filters(nextMonth: string, nextDate: string, ids: string[]) {
     const query = new URLSearchParams({ month: nextMonth, as_of_date: nextDate });
     for (const account of ids) query.append("account_ids", account);
+    if (payoff) query.set("payoff", "1");
     return query;
   }
   const criteria = filters(month, asOf, selected);
+  criteria.delete("payoff");
   const query = useQuery(`cash:${id}:${criteria}:${gen}`, signal => loadCashMonth(Number(id), criteria, signal));
   const data = query.data;
   return <section className="cash-month">
     <Link to={`/scenarios/${id}`}>시나리오 개요</Link>
     <h1>월간 현금표</h1>
+    <Link to={`?${criteria}${payoff ? "" : "&payoff=1"}`}>{payoff ? "월간 현금표로 돌아가기" : "추가 상환 비교"}</Link>
     <div className="cash-filters">
       <label>조회 월<input type="month" value={month} onChange={event =>
         setParams(filters(event.target.value, asOf, selected), { replace: true })} /></label>
@@ -81,7 +86,8 @@ export function CashMonth({ gen }: { gen: number }) {
           })}
           {!data.accounts.length && <Link to="/accounts">계정 설정</Link>}
         </fieldset>
-        {!data.baseline || !data.scenario ? <p>현금 계정을 선택하세요.</p> : <>
+        {!data.baseline || !data.scenario ? <p>현금 계정을 선택하세요.</p> : payoff ?
+          <Payoff key={`${id}:${params}:${gen}`} sid={Number(id)} criteria={criteria} scenario={data.scenario_name} /> : <>
           <p>월초 잔액은 전월 말 마감액입니다. 기준일 이후에는 각 안의 예상 잔액을 이월합니다. 부족은 일 마감 잔액으로 판단합니다.</p>
           <div className="cash-totals">
             <Totals label="기준안" name={data.baseline_name} opening={data.opening_balance} summary={data.baseline} />

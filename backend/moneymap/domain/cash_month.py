@@ -271,7 +271,7 @@ def settlements(records, through, as_of, selected, sources):
     return changes, warnings, bills
 
 
-def _summary(points):
+def cash_summary(points):
     shortage = cash_shortage(points, {})
     return {
         "closing_balance": str(points[-1]["balance"]),
@@ -338,6 +338,6 @@ def cash_month(
         opening_balance=str(opening),
         scenario_opening_balance=str(scenario_opening),
         days=days,
-        baseline=_summary(base_points),
-        scenario=_summary(scenario_points),
+        baseline=cash_summary(base_points),
+        scenario=cash_summary(scenario_points),
     )
