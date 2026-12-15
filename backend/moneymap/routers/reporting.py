@@ -12,6 +12,7 @@ from moneymap.app_services.projection import (
 )
 from moneymap.app_services.scenarios import now
 from moneymap.adapters.sqlite.projection import ProjectionInputReader
+from moneymap.adapters.sqlite.expense_days import expense_accounts, read_expense_days
 from moneymap.adapters.sqlite.statistics import read_statistics
 from moneymap.dependencies import repos, request_connection
 from moneymap.amounts_json import MAX_SAFE_INTEGER
@@ -30,6 +31,35 @@ class Months(IntEnum):
 router = APIRouter(dependencies=[Depends(request_connection)])
 
 
+@router.get("/api/expense-days")
+def expense_days(
+    request: Request,
+    month: str = Query(pattern=r"^[0-9]{4}-[0-9]{2}$"),
+    account_ids: str | None = None,
+    include_descendants: bool = True,
+    scenario_id: int = Query(
+        default=ACTUAL_SCENARIO_ID, ge=ACTUAL_SCENARIO_ID, le=ACTUAL_SCENARIO_ID
+    ),
+    currency: Literal["KRW"] = "KRW",
+):
+    params = request.query_params
+    allowed = {"month", "account_ids", "include_descendants", "scenario_id", "currency"}
+    if any(key not in allowed or len(params.getlist(key)) != 1 for key in params):
+        raise HTTPException(422, detail="지출 달력 조회 조건을 확인하세요")
+    if account_ids is None and "include_descendants" in params:
+        raise HTTPException(422, detail="하위 계정 조회에는 비용 계정을 지정하세요")
+    try:
+        first = datetime.date.fromisoformat(month + "-01")
+    except ValueError as exc:
+        raise HTTPException(422, detail="올바른 연월을 입력하세요") from exc
+    today = now().date()
+    if first > today:
+        raise HTTPException(422, detail="이번 달까지 조회할 수 있습니다")
+    conn = request.state.conn
+    selected = expense_accounts(conn, account_ids, descendants=include_descendants)
+    return read_expense_days(conn, first, today, selected)
+
+
 @router.get("/api/statistics")
 def statistics(
     request: Request,
@@ -43,22 +73,42 @@ def statistics(
 ):
     keys = set(request.query_params)
     allowed = {"start", "end", "comparison", "category_id", "tag_id", "detail", "page"}
-    if keys - allowed or any(len(request.query_params.getlist(key)) != 1 for key in keys):
+    if keys - allowed or any(
+        len(request.query_params.getlist(key)) != 1 for key in keys
+    ):
         raise HTTPException(422, detail="통계 조회 조건은 각각 하나씩 지정하세요")
-    if (keys & {"category_id", "tag_id", "detail", "page"} and not comparison) or ("page" in keys and not detail):
+    if (keys & {"category_id", "tag_id", "detail", "page"} and not comparison) or (
+        "page" in keys and not detail
+    ):
         raise HTTPException(422, detail="기간 비교와 거래 조회 조건을 확인하세요")
     try:
-        first, last = datetime.date.fromisoformat(start), datetime.date.fromisoformat(end)
+        first, last = (
+            datetime.date.fromisoformat(start),
+            datetime.date.fromisoformat(end),
+        )
     except ValueError as exc:
         raise HTTPException(422, detail="올바른 시작일과 종료일을 입력하세요") from exc
     today = now().date()
     if first > last or (last - first).days + 1 > 3660:
         raise HTTPException(422, detail="시작일 이후, 최대 3660일 범위로 조회하세요")
     if last > today:
-        raise HTTPException(422, detail=f"통계 종료일은 서울 기준 오늘({today.isoformat()})까지 지정하세요")
-    return {"as_of": today.isoformat(), **read_statistics(
-        request.state.conn, first, last, comparison=comparison, category_id=category_id,
-        tag_id=tag_id, detail=detail, page=page)}
+        raise HTTPException(
+            422,
+            detail=f"통계 종료일은 서울 기준 오늘({today.isoformat()})까지 지정하세요",
+        )
+    return {
+        "as_of": today.isoformat(),
+        **read_statistics(
+            request.state.conn,
+            first,
+            last,
+            comparison=comparison,
+            category_id=category_id,
+            tag_id=tag_id,
+            detail=detail,
+            page=page,
+        ),
+    }
 
 
 @router.get("/api/balances")
@@ -74,8 +124,11 @@ def balances(
     if krw_only and scenario_id != ACTUAL_SCENARIO_ID:
         raise HTTPException(422, detail="원화 잔액은 실제 장부에서 조회하세요")
     native = {} if krw_only else r["queries"].balances_by_currency(at, scenario_id)
-    raw_balances = (r["queries"].actual_krw_balances(at) if krw_only
-                    else {aid: amounts.get("KRW", 0) for aid, amounts in native.items()})
+    raw_balances = (
+        r["queries"].actual_krw_balances(at)
+        if krw_only
+        else {aid: amounts.get("KRW", 0) for aid, amounts in native.items()}
+    )
     for a in r["accounts"].find_all():
         if krw_only and a.currency != "KRW":
             continue
@@ -88,9 +141,16 @@ def balances(
                 "type": a.type.value,
                 "reporting_type": reporting_type(a, raw).value,
                 "balance": raw,
-                **({} if krw_only else {"by_currency": {
-                    currency: str(amount) for currency, amount in native.get(a.id, {}).items()
-                }}),
+                **(
+                    {}
+                    if krw_only
+                    else {
+                        "by_currency": {
+                            currency: str(amount)
+                            for currency, amount in native.get(a.id, {}).items()
+                        }
+                    }
+                ),
                 "display_balance": raw * a.display_multiplier(),
             }
         )
@@ -157,7 +217,9 @@ def dashboard_projection(
     visible = []
     for series in result["series"]:
         if any(abs(p["net_worth"]) > MAX_SAFE_INTEGER for p in series["points"]):
-            result["warnings"].append(f"{series['name']}: 금액이 차트의 정확한 원 단위 표시 범위를 넘었습니다.")
+            result["warnings"].append(
+                f"{series['name']}: 금액이 차트의 정확한 원 단위 표시 범위를 넘었습니다."
+            )
         else:
             visible.append(series)
     return {**result, "series": visible}

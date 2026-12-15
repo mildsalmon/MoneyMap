@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from moneymap.amounts_json import preserve_posting_precision
 
 from moneymap.adapters.sqlite.transaction_input import SqliteTransactionInputQueries
+from moneymap.adapters.sqlite.expense_days import expense_accounts
 from moneymap.adapters.sqlite.transaction_history import SqliteTransactionHistory
 from moneymap.app_services.transaction_input import last_pair, recent_inputs
 from moneymap.domain.transaction_input import LastPair, RecentInput
@@ -33,7 +34,7 @@ MAX_TRANSACTION_TOTAL = 9_007_199_254_740_991
 
 
 class PostingIn(BaseModel):
-    category_id: int | None = Field(default=None, strict=True, gt=0, le=2**53-1)
+    category_id: int | None = Field(default=None, strict=True, gt=0, le=2**53 - 1)
     account_id: int = Field(strict=True, gt=0)
     amount: int = Field(
         strict=True,
@@ -52,7 +53,9 @@ class TransactionIn(BaseModel):
 
     @model_validator(mode="after")
     def _bounded_totals(self) -> "TransactionIn":
-        if any(not tag.strip() or len(tag.strip()) > MAX_TAG_LENGTH for tag in self.tags):
+        if any(
+            not tag.strip() or len(tag.strip()) > MAX_TAG_LENGTH for tag in self.tags
+        ):
             raise ValueError("태그는 공백이 아닌 50자 이하 문자열이어야 합니다")
         debit = sum(posting.amount for posting in self.postings if posting.amount > 0)
         credit = -sum(posting.amount for posting in self.postings if posting.amount < 0)
@@ -68,12 +71,26 @@ def list_opening_balances(request: Request):
 
 @router.get("/api/transactions")
 def list_transactions(
-    request: Request, scenario_id: int = Query(default=1, ge=1, le=1), exact_minor: bool = False,
+    request: Request,
+    scenario_id: int = Query(default=1, ge=1, le=1),
+    exact_minor: bool = False,
 ):
-    items = [t.model_dump() for t in repos(request)["txns"].find_by_scenario(scenario_id)]
+    items = [
+        t.model_dump() for t in repos(request)["txns"].find_by_scenario(scenario_id)
+    ]
     if exact_minor:
+        exchanges = {
+            txn_id: trade_id
+            for trade_id, *links in request.state.conn.execute(
+                "SELECT id, krw_txn, native_txn, legacy_txn FROM fx_trades"
+            )
+            for txn_id in links
+            if txn_id is not None
+        }
         for item in items:
             preserve_posting_precision(item)
+            if item["id"] in exchanges:
+                item["fx_id"] = exchanges[item["id"]]
     return items
 
 
@@ -81,9 +98,7 @@ def list_transactions(
 def list_tags(request: Request):
     return [
         row["name"]
-        for row in request.state.conn.execute(
-            "SELECT name FROM tags ORDER BY name_key"
-        )
+        for row in request.state.conn.execute("SELECT name FROM tags ORDER BY name_key")
     ]
 
 
@@ -95,22 +110,53 @@ def transaction_history(
     tag: str = Query(default=""),
     page: int = Query(default=1, ge=1),
     account_id: int | None = Query(default=None, gt=0, le=9_007_199_254_740_991),
+    account_ids: str | None = None,
     include_descendants: bool = Query(default=True),
 ):
-    for key in ("account_id", "include_descendants"):
+    for key in ("account_id", "account_ids", "include_descendants"):
         if len(request.query_params.getlist(key)) > 1:
             raise HTTPException(422, detail="계정 조회 조건은 하나씩 지정하세요")
-    if account_id is None and "include_descendants" in request.query_params:
+    if account_ids is not None and account_id is not None:
+        raise HTTPException(
+            422, detail="단일 계정과 비용 계정 집합은 함께 지정할 수 없습니다"
+        )
+    if (
+        account_id is None
+        and account_ids is None
+        and "include_descendants" in request.query_params
+    ):
         raise HTTPException(422, detail="하위 계정 조회에는 계정과목을 지정하세요")
-    if account_id is not None and not request.state.conn.execute("SELECT 1 FROM accounts WHERE id=?", (account_id,)).fetchone():
+    if (
+        account_id is not None
+        and not request.state.conn.execute(
+            "SELECT 1 FROM accounts WHERE id=?", (account_id,)
+        ).fetchone()
+    ):
         raise HTTPException(404, detail="계정과목을 찾을 수 없습니다")
     try:
-        start_date, end_date = datetime.date.fromisoformat(start), datetime.date.fromisoformat(end)
+        start_date, end_date = (
+            datetime.date.fromisoformat(start),
+            datetime.date.fromisoformat(end),
+        )
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail="올바른 시작일과 종료일을 입력하세요") from exc
+        raise HTTPException(
+            status_code=422, detail="올바른 시작일과 종료일을 입력하세요"
+        ) from exc
     if start_date > end_date:
-        raise HTTPException(status_code=422, detail="종료일은 시작일과 같거나 이후여야 합니다")
-    return SqliteTransactionHistory(request.state.conn).page(start_date, end_date, tag, page, account_id, include_descendants)
+        raise HTTPException(
+            status_code=422, detail="종료일은 시작일과 같거나 이후여야 합니다"
+        )
+    conn = request.state.conn
+    selected = expense_accounts(conn, account_ids, descendants=include_descendants)
+    return SqliteTransactionHistory(conn).page(
+        start_date,
+        end_date,
+        tag,
+        page,
+        account_id,
+        include_descendants,
+        expense_ids=selected,
+    )
 
 
 @router.post("/api/transactions", status_code=201)
@@ -123,7 +169,11 @@ def create_transaction(body: TransactionIn, request: Request):
             memo=body.memo,
             tags=body.tags,
             postings=[
-                Posting(account_id=p.account_id, amount=Money(amount=p.amount), category_id=p.category_id)
+                Posting(
+                    account_id=p.account_id,
+                    amount=Money(amount=p.amount),
+                    category_id=p.category_id,
+                )
                 for p in body.postings
             ],
         )
@@ -163,13 +213,18 @@ def resolve_transaction_edit(txn_id: int, body: TransactionEdit, request: Reques
 
 
 @router.get("/api/transaction-input/last-pair", response_model=LastPair)
-def input_last_pair(request: Request, item: str = Query(...), on: datetime.date | None = None):
+def input_last_pair(
+    request: Request, item: str = Query(...), on: datetime.date | None = None
+):
     return last_pair(SqliteTransactionInputQueries(request.state.conn, on), item)
 
 
 @router.get("/api/transaction-input/recent", response_model=list[RecentInput])
 def input_recent(
-    request: Request, limit: int = Query(5, ge=1, le=20),
+    request: Request,
+    limit: int = Query(5, ge=1, le=20),
     before_id: int | None = Query(None, ge=1, le=2**63 - 1),
 ):
-    return recent_inputs(SqliteTransactionInputQueries(request.state.conn), limit, before_id)
+    return recent_inputs(
+        SqliteTransactionInputQueries(request.state.conn), limit, before_id
+    )
