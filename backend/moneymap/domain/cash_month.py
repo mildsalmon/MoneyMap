@@ -14,6 +14,9 @@ class CashSources:
     aliases: dict[int, list[str]] = field(default_factory=dict)
     destinations: dict[int, int | None] = field(default_factory=dict)
     splits: dict[int, list[tuple[int, int]]] = field(default_factory=dict)
+    automatic_splits: dict[int, tuple[int, list[tuple[int, int]]]] = field(
+        default_factory=dict
+    )
     installments: set[int] = field(default_factory=set)
     held: set[int] = field(default_factory=set)
     warnings: list[str] = field(default_factory=list)
@@ -81,7 +84,7 @@ def bind_planned_legs(txn, postings, rows, sources, selected):
             alias = f"planned/{txn}/{credits.index(identity.credit) + 1}"
             sources.aliases[key].append(alias)
             sources.consumed.add(alias)
-            if len(debits) > 1:
+            if len(debits) > 1 and source["source_kind"] == "planned":
                 sources.splits[key] = debits
         else:
             unresolved.append(source)

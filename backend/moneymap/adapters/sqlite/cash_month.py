@@ -16,7 +16,7 @@ from moneymap.domain.errors import DomainValidationError
 from moneymap.domain.projection import expand_events
 
 from .allocations import matches_destination, occurrence_postings, owners, targets
-from .commitment_sources import candidates, verified_planned_identity
+from .commitment_sources import candidates, verified_evidence, verified_planned_identity
 from .krw_reporting import KRW_TRANSACTION
 from .projection import ProjectionInputReader
 from .reporting import SqliteLedgerQueries
@@ -54,6 +54,14 @@ def _automatic_payments(conn, as_of, sources):
             (leg["account_id"], leg["amount"]) for leg in legs if leg["amount"] > 0
         ]
         if first["to_account_id"] is None:
+            if key in sources.splits and first["date"] > as_of:
+                continue
+            if key not in sources.splits:
+                original_txn, original = sources.automatic_splits.get(key, (None, []))
+                current = sorted((leg["account_id"], leg["amount"]) for leg in legs)
+                if txn != original_txn or current != original:
+                    review[key].update(account for account, _ in original + current)
+                    continue
             credits = [
                 (leg["account_id"], -leg["amount"]) for leg in legs if leg["amount"] < 0
             ]
@@ -63,7 +71,7 @@ def _automatic_payments(conn, as_of, sources):
             ):
                 review[key].update(leg["account_id"] for leg in legs)
                 continue
-            sources.splits[key] = debits
+            sources.splits.setdefault(key, debits)
         else:
             sources.destinations[key] = first["to_account_id"]
         if first["date"] > as_of:
@@ -188,7 +196,9 @@ def _sources(conn, selected):
         t.date planned_date, branch.name || ' · ' || t.description planned_title, r.request_id, r.payload_hash
         FROM commitment_sources s JOIN commitments c ON c.id=s.commitment_id
         LEFT JOIN transactions t ON t.id=s.planned_id LEFT JOIN scenarios branch ON branch.id=t.scenario_id
-        LEFT JOIN commitment_requests r ON r.commitment_id=c.id AND r.result_version=1
+        LEFT JOIN (SELECT commitment_id,request_id,payload_hash FROM commitment_requests
+                   WHERE result_version=1 GROUP BY commitment_id HAVING COUNT(*)=1) r
+               ON r.commitment_id=c.id
         ORDER BY s.occurrence_key"""):
         key = row["commitment_id"]
         sources.aliases.setdefault(key, [])
@@ -198,6 +208,13 @@ def _sources(conn, selected):
         else:
             sources.aliases[key].append(row["occurrence_key"])
             sources.consumed.add(row["occurrence_key"])
+            if row["rule_id"] is not None and row["source_kind"] == "recurring_rule":
+                automatic = verified_evidence(row).get("automatic")
+                if automatic:
+                    sources.automatic_splits[key] = (
+                        automatic["txn"],
+                        list(map(tuple, automatic["postings"])),
+                    )
         if row["installment_id"] is not None:
             sources.installments.add(row["installment_id"])
     for (

@@ -31,7 +31,7 @@ OUTFLOW_ACCOUNTS = """
 
 def _materialized_outflows(conn, start, end):
     postings = conn.execute(
-        f"""SELECT t.source_rule_id,t.date,t.description,p.account_id,p.amount,a.type,a.is_system
+        f"""SELECT t.id,t.edit_version,t.source_rule_id,t.date,t.description,p.account_id,p.amount,a.type,a.is_system
             FROM transactions t JOIN postings p ON p.txn_id=t.id JOIN accounts a ON a.id=p.account_id
             WHERE t.scenario_id=? AND t.posted=1 AND t.source_rule_id IS NOT NULL
               AND t.date BETWEEN ? AND ? AND {KRW_TRANSACTION}
@@ -58,7 +58,14 @@ def _materialized_outflows(conn, start, end):
             for p in rows:
                 if p["amount"] > 0 and p["type"] == "liability" and not p["is_system"]:
                     cards[p["account_id"]] += p["amount"]
-        yield occurrence, rows[0]["description"], total, destination, bank, cards
+        split = None
+        if sum(row["amount"] > 0 for row in rows) > 1:
+            split = dict(
+                txn=rows[0]["id"],
+                revision=rows[0]["edit_version"],
+                postings=sorted((row["account_id"], row["amount"]) for row in rows),
+            )
+        yield occurrence, rows[0]["description"], total, destination, bank, cards, split
 
 
 def _option(key, kind, source, day, title, amount, *, debit, credit, cards=None):
@@ -83,6 +90,10 @@ def _token(policy, options):
     ).hexdigest()
 
 
+def request_digest(command):
+    return hashlib.sha256(command.model_dump_json().encode()).hexdigest()
+
+
 def _matches_receipt(source, token):
     day = source["occurrence_date"]
     kind = source["source_kind"]
@@ -101,10 +112,16 @@ def _matches_receipt(source, token):
         )
     except ValidationError:
         return False
-    return (
-        hashlib.sha256(command.model_dump_json().encode()).hexdigest()
-        == source["payload_hash"]
-    )
+    return request_digest(command) == source["payload_hash"]
+
+
+def verified_evidence(source):
+    evidence = source["planned_evidence"]
+    if isinstance(evidence, str) and _matches_receipt(
+        source, hashlib.sha256(evidence.encode()).hexdigest()
+    ):
+        return json.loads(evidence)
+    return {}
 
 
 def verified_planned_identity(source, postings):
@@ -113,14 +130,12 @@ def verified_planned_identity(source, postings):
         return None
     key = source["occurrence_key"]
     day = source["planned_date"]
-    evidence = source["planned_evidence"]
-    if evidence is not None:
-        if not isinstance(evidence, str) or not _matches_receipt(
-            source, hashlib.sha256(evidence.encode()).hexdigest()
+    if source["planned_evidence"] is not None:
+        original = verified_evidence(source)
+        if (
+            original.get("key") != key
+            or original.get("day") != source["occurrence_date"]
         ):
-            return None
-        original = json.loads(evidence)
-        if original["key"] != key or original["day"] != source["occurrence_date"]:
             return None
         return PlannedIdentity(
             original["account"],
@@ -163,6 +178,36 @@ def candidates(
         ancestors=ancestors,
     )
     return [group for group, _ in groups]
+
+
+def _candidate_token(policy, options, plans, automatic_splits):
+    planned = next((item for item in options if item["kind"] == "planned"), None)
+    automatic = next(
+        (
+            automatic_splits[item["key"]]
+            for item in options
+            if item["key"] in automatic_splits
+        ),
+        None,
+    )
+    if not planned and not automatic:
+        return _token(policy, options), None
+    if planned:
+        revision, postings = plans[planned["source_id"]]
+        proof = dict(
+            group=_token((policy, revision), options),
+            key=planned["key"],
+            day=planned["due_date"],
+            account=planned["account_id"],
+            amount=int(planned["amount"]),
+            postings=postings,
+        )
+    else:
+        proof = dict(group=_token(policy, options))
+    if automatic:
+        proof["automatic"] = automatic
+    evidence = json.dumps(proof, separators=(",", ":"))
+    return hashlib.sha256(evidence.encode()).hexdigest(), evidence
 
 
 def _candidate_groups(
@@ -255,8 +300,11 @@ def _candidate_groups(
     generated = set()
     posted_through = min(end, as_of) if as_of else end
     outflows = _materialized_outflows(conn, start, posted_through)
-    for occurrence, title, amount, debit, credit, cards in outflows:
+    automatic_splits = {}
+    for occurrence, title, amount, debit, credit, cards, split in outflows:
         generated.add(occurrence)
+        if split:
+            automatic_splits[f"recurring_rule/{occurrence[0]}/{occurrence[1]}"] = split
         add(
             "recurring_rule",
             *occurrence,
@@ -404,26 +452,12 @@ def _candidate_groups(
         # One occurrence of each kind at most. Equal independent purchases survive.
         for group in zip_longest(*kinds.values()):
             options = [item for item in group if item]
-            planned = next(
-                (item for item in options if item["kind"] == "planned"), None
-            )
-            evidence = None
-            if planned and supports_evidence:
-                revision, postings = plans[planned["source_id"]]
-                evidence = json.dumps(
-                    dict(
-                        group=_token((policy, revision), options),
-                        key=planned["key"],
-                        day=planned["due_date"],
-                        account=planned["account_id"],
-                        amount=int(planned["amount"]),
-                        postings=postings,
-                    ),
-                    separators=(",", ":"),
+            if supports_evidence:
+                token, evidence = _candidate_token(
+                    policy, options, plans, automatic_splits
                 )
-                token = hashlib.sha256(evidence.encode()).hexdigest()
             else:
-                token = _token(policy, options)
+                token, evidence = _token(policy, options), None
             candidate = dict(
                 options=options,
                 token=token,
@@ -483,7 +517,12 @@ def select_source(conn, command):
                 target,
             ),
         )
-        if kind == "planned" and evidence is not None:
+        split_rule = (
+            option is item
+            and kind == "recurring_rule"
+            and option["to_account_id"] is None
+        )
+        if evidence is not None and (kind == "planned" or split_rule):
             conn.execute(
                 "UPDATE commitment_sources SET planned_evidence=? WHERE occurrence_key=? AND commitment_id=?",
                 (evidence, option["key"], target),

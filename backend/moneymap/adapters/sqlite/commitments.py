@@ -1,4 +1,3 @@
-import hashlib
 from collections import defaultdict
 
 from moneymap.domain.commitment import (
@@ -11,7 +10,12 @@ from moneymap.domain.commitment import (
 from moneymap.domain.errors import DomainConflictError, DomainValidationError
 from moneymap.domain.scenario import ACTUAL_SCENARIO_ID
 
-from .commitment_sources import OUTFLOW_ACCOUNTS, candidates, select_source
+from .commitment_sources import (
+    OUTFLOW_ACCOUNTS,
+    candidates,
+    request_digest,
+    select_source,
+)
 from .common import _account_write
 
 OUTFLOWS = f"""
@@ -156,7 +160,7 @@ def _schedule(conn, command: Schedule):
 
 def save_commitment(conn, command):
     key = str(command.request_id)
-    digest = hashlib.sha256(command.model_dump_json().encode()).hexdigest()
+    digest = request_digest(command)
     with _account_write(conn):
         receipt = conn.execute("SELECT * FROM commitment_requests WHERE request_id=?", (key,)).fetchone()
         if receipt:
