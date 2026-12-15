@@ -19,6 +19,7 @@ import { Commitments } from "./views/Commitments";
 import { Rules } from "./views/Rules";
 import { Scenarios } from "./views/Scenarios";
 import { ScenarioDetail } from "./views/scenarios/ScenarioDetail";
+import { CashMonth } from "./views/scenarios/CashMonth";
 
 export type View = "dashboard" | "statistics" | "flow" | "input" | "history" | "accounts" | "rules" | "scenarios" | "installments" | "fx";
 
@@ -70,7 +71,10 @@ export function App() {
   }, []);
 
   const onStatistics = useMatch("/statistics/*") !== null;
-  const readOnlyEntry = onRules || onHistory || onSalaries || onFlow || onStatistics || onReconciliation || view === "fx";
+  const scenarioOverview = useMatch("/scenarios/:id");
+  const cashMonth = useMatch("/scenarios/:id/cash-month");
+  const onScenarioReport = !!cashMonth || (!!scenarioOverview && scenarioOverview.params.id !== "archived");
+  const readOnlyEntry = onRules || onHistory || onSalaries || onFlow || onStatistics || onReconciliation || view === "fx" || onScenarioReport;
   const didMaterialize = useRef(false);
   useEffect(() => {
     if (didMaterialize.current) return;
@@ -187,6 +191,7 @@ export function App() {
           <Route path="/scenarios" element={<Scenarios {...viewProps} />} />
           <Route path="/scenarios/archived" element={<Scenarios {...viewProps} archived />} />
           <Route path="/scenarios/:id" element={<ScenarioDetail {...viewProps} />} />
+          <Route path="/scenarios/:id/cash-month" element={<CashMonth gen={gen} />} />
           <Route path="/scenarios/:id/:tab" element={<ScenarioDetail {...viewProps} />} />
           <Route path="*" element={<section><h1>페이지를 찾을 수 없습니다</h1><button className="btn" onClick={() => navigate("/")}>대시보드로</button></section>} />
         </Routes>

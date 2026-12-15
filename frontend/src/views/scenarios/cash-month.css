@@ -1,0 +1,27 @@
+.cash-month { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.cash-month :is(input, button, a), .scenario-detail a {
+  min-width: 44px; min-height: 44px; max-width: 100%;
+}
+.cash-month a, .scenario-detail a { display: inline-flex; align-items: center; color: var(--accent); }
+.cash-month h2 { font-size: 16px; margin: 0; }
+.cash-filters { display: flex; flex-wrap: wrap; gap: 12px; }
+.cash-filters label { display: grid; gap: 4px; }
+.cash-filters input { font-size: 16px; background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong); border-radius: 8px; padding: 8px; }
+.cash-month fieldset { min-width: 0; margin: 16px 0; padding: 8px; border: 1px solid var(--line); }
+.cash-month button { margin: 4px; white-space: normal; overflow-wrap: anywhere; }
+.cash-month button[aria-pressed=true] { background: var(--accent); color: white; }
+.cash-totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.cash-totals article, .cash-notice { padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
+.cash-totals article:last-child { background: var(--accent-soft); }
+.cash-totals dl > div { display: flex; justify-content: space-between; gap: 12px; margin-top: 8px; }
+.cash-totals dt { flex-shrink: 0; }
+.cash-totals dd { margin: 0; font-weight: 650; text-align: right; }
+.cash-notice { margin-top: 12px; color: var(--warning); }
+.cash-month caption { text-align: left; padding: 16px 0; color: var(--muted); white-space: normal; }
+.cash-month .ledger :is(th, td) { white-space: nowrap; text-align: right; }
+.cash-month .ledger th:first-child { text-align: left; position: sticky; left: 0; background: var(--surface); }
+.cash-month .ledger tr:focus-within td { background: var(--surface-selected); }
+.cash-month td.negative { color: var(--danger); font-weight: 750; }
+@media (max-width: 720px) {
+  .cash-totals { grid-template-columns: minmax(0, 1fr); }
+}
