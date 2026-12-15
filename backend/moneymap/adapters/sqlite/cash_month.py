@@ -2,10 +2,12 @@
 
 from calendar import monthrange
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from datetime import date, timedelta
 
 from moneymap.app_services.scenarios import get_scenario
 from moneymap.domain.cash_month import (
+    CashEvent,
     CashSources,
     bind_planned_legs,
     cash_month,
@@ -13,7 +15,7 @@ from moneymap.domain.cash_month import (
     settlements,
 )
 from moneymap.domain.errors import DomainValidationError
-from moneymap.domain.projection import expand_events
+from moneymap.domain.projection import ProjectionEvent, ProjectionInputs, expand_events
 
 from .allocations import matches_destination, occurrence_postings, owners, targets
 from .commitment_sources import candidates, verified_evidence, verified_planned_identity
@@ -90,7 +92,7 @@ def _automatic_payments(conn, as_of, sources):
     return generated, review
 
 
-def _unsettled(conn, as_of, generated, review):
+def _credits(conn, as_of, generated):
     explicit = Counter()
     for key, txn, account, amount in conn.execute(
         """SELECT l.commitment_id,t.id,p.account_id,l.allocated_amount FROM commitment_allocations l
@@ -118,6 +120,10 @@ def _unsettled(conn, as_of, generated, review):
         "SELECT commitment_id,transaction_id,account_id,amount FROM allocation_prior_payments"
     ):
         credits[key, txn, account] -= amount
+    return credits
+
+
+def _unsettled(conn, credits, review):
     paid = Counter()
     for (key, _, _), amount in credits.items():
         paid[key] += amount
@@ -287,7 +293,22 @@ def cash_month_events(conn, scenario_id, as_of_date, through, selected):
 
 
 def cash_projection(conn, scenario_id, as_of_date, through, selected):
-    """Keep the original projections for callers verifying replacement identities."""
+    cash = cash_snapshot(conn, scenario_id, as_of_date, through, selected)
+    return cash.events, cash.notices, cash.raw
+
+
+@dataclass(frozen=True)
+class CashSnapshot:
+    events: list[CashEvent]
+    notices: dict
+    raw: tuple[ProjectionEvent, ...]
+    inputs: ProjectionInputs
+    sources: CashSources
+    credits: Counter[tuple[int, int, int]]
+
+
+def cash_snapshot(conn, scenario_id, as_of_date, through, selected):
+    """Preserve the exact settlement evidence used to produce the remaining cash events."""
     if not conn.in_transaction:
         raise RuntimeError("Cash month requires a read snapshot")
     selected = set(selected)
@@ -308,12 +329,20 @@ def cash_projection(conn, scenario_id, as_of_date, through, selected):
     )
     as_of = as_of_date.isoformat()
     generated, review = _automatic_payments(conn, as_of, sources)
+    credits = _credits(conn, as_of, generated)
     confirmed, warnings, bills = settlements(
-        _unsettled(conn, as_of, generated, review),
+        _unsettled(conn, credits, review),
         through.isoformat(),
         as_of,
         selected,
         sources,
     )
     confirmed.extend(projected_changes(events, selected, sources.consumed, bills))
-    return sorted(confirmed, key=lambda event: event.date), warnings, events
+    return CashSnapshot(
+        sorted(confirmed, key=lambda event: event.date),
+        warnings,
+        events,
+        inputs,
+        sources,
+        credits,
+    )

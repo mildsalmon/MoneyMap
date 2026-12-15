@@ -144,6 +144,14 @@ def _planned_delta(event, selected, consumed):
     return delta
 
 
+def projection_key(event):
+    if event.kind == "rule":
+        return f"recurring_rule/{event.id}/{event.date}"
+    if event.kind == "planned_transaction":
+        return f"planned/{event.id}"
+    return f"installment/{event.id}"
+
+
 def projected_changes(events, selected, consumed, confirmed_bills):
     bills = Counter()
     for event in events:
@@ -156,20 +164,17 @@ def projected_changes(events, selected, consumed, confirmed_bills):
         return sum(value for account, value in postings if account in selected)
 
     for event in sorted(events, key=lambda item: item.origin == "scenario"):
+        key = projection_key(event)
         if event.kind == "installment":
             amount = net(event.postings)
             if amount:
-                yield CashEvent(event.date, f"installment/{event.id}", forecast=amount)
+                yield CashEvent(event.date, key, forecast=amount)
+            continue
+        if key in consumed:
             continue
         if event.kind == "planned_transaction":
-            key = f"planned/{event.id}"
-            if key in consumed:
-                continue
             amount = _planned_delta(event, selected, consumed)
         else:
-            key = f"recurring_rule/{event.id}/{event.date}"
-            if key in consumed:
-                continue
             amount = net(event.postings)
             if event.origin != "actual" and amount < 0:
                 pair = event.date, event.postings[0][0], event.postings[1][0]

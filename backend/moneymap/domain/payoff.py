@@ -4,6 +4,7 @@ from calendar import monthrange
 from collections import Counter
 from datetime import date, timedelta
 from fractions import Fraction
+from functools import partial
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -30,6 +31,11 @@ class Preview(BaseModel):
     review: str | None = None
     strategy: Literal["shorten", "reduce"] = "shorten"
 
+    def schedule(self):
+        first = date.fromisoformat(self.first_due)
+        day = 31 if first.day == monthrange(first.year, first.month)[1] else first.day
+        return Schedule(spec=f"monthly:{day}")
+
     def due_dates(self):
         first, end = map(date.fromisoformat, (self.first_due, self.through))
         start = date.fromisoformat(self.as_of_date)
@@ -42,11 +48,10 @@ class Preview(BaseModel):
             )
         if end.year == 9999 or (end - start).days > 18263:
             raise DomainValidationError("일별 비교는 최대 50년, 9998년까지 가능합니다")
-        day = 31 if first.day == monthrange(first.year, first.month)[1] else first.day
-        return set(Schedule(spec=f"monthly:{day}").occurrences(first, end))
+        return set(self.schedule().occurrences(first, end))
 
 
-def _simulate(p, opening, rates, close, common, dues, paid, extra):
+def _simulate(*, p, opening, rates, close, common, dues, paid, extra):
     start = date.fromisoformat(p.as_of_date)
     end = date.fromisoformat(p.through)
     extra_day = date.fromisoformat(p.extra_date)
@@ -117,9 +122,18 @@ def compare(p, loan, close, events, dues, paid, replaced):
     common = Counter()
     for event in events:
         common[event.date] += event.confirmed + event.forecast + event.assumptions
-    args = (p, int(loan["closing_principal"]), rates, close, common, dues, paid)
-    base, left, original = _simulate(*args, 0)
-    plan, right, changed = _simulate(*args, p.extra)
+    simulate = partial(
+        _simulate,
+        p=p,
+        opening=int(loan["closing_principal"]),
+        rates=rates,
+        close=close,
+        common=common,
+        dues=dues,
+        paid=paid,
+    )
+    base, baseline_days, original = simulate(extra=0)
+    plan, payoff_days, changed = simulate(extra=p.extra)
     periods = []
     for day, (principal, interest) in original.items():
         reduced, cost = changed[day]
@@ -142,6 +156,6 @@ def compare(p, loan, close, events, dues, paid, replaced):
         saved_interest=str(int(base["interest"]) - int(plan["interest"])),
         days=[
             dict(date=a["date"], baseline=str(a["balance"]), payoff=str(b["balance"]))
-            for a, b in zip(left, right)
+            for a, b in zip(baseline_days, payoff_days)
         ],
     )

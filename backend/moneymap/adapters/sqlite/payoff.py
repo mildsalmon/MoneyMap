@@ -5,18 +5,19 @@ import json
 from collections import Counter, defaultdict
 from datetime import date
 
+from moneymap.domain.cash_month import projection_key
 from moneymap.domain.errors import DomainValidationError
 from moneymap.domain.payoff import compare
 
-from .cash_month import cash_accounts, cash_projection
+from .cash_month import cash_accounts, cash_snapshot
 from .commitments import links
 from .loans import loan_report
 from .reporting import SqliteLedgerQueries
+from .rules import rule_edit_token
 
 
-def _paid(conn, loan, p, dues):
+def _paid(conn, loan, p):
     paid = Counter()
-    allocations = Counter()
     warnings = []
     for entry in loan["allocations"]:
         if entry["posting_date"] > p.as_of_date:
@@ -32,11 +33,13 @@ def _paid(conn, loan, p, dues):
             warnings.append(
                 "기준일에 명세 없이 납부한 금액이 있습니다. 첫 납부일은 다음 미납 회차로 지정하세요."
             )
-        if day and p.first_due <= day <= p.through:
+        # Future statement reservations already paid by the close must not
+        # disappear when the display window ends before the statement does.
+        if day and p.first_due <= day:
             amount = int(entry["allocated_amount"])
             paid[day, entry["kind"]] += amount
-            allocations[day, entry["transaction_id"]] += amount
     residual = {}
+    schedule = p.schedule()
     stamps = {stamp for stamp, _ in paid}
     if p.as_of_date == p.first_due:
         stamps.add(p.first_due)
@@ -47,7 +50,7 @@ def _paid(conn, loan, p, dues):
             (loan["id"], stamp),
         ).fetchone()
         if (
-            day not in dues
+            not any(schedule.occurrences(day, day))
             or not statement
             or None in statement
             or statement["principal"] != p.regular
@@ -60,96 +63,163 @@ def _paid(conn, loan, p, dues):
         if min(principal, interest) < 0:
             raise DomainValidationError(f"{stamp} 명세보다 납부액이 큽니다")
         residual[day] = (principal, interest)
-    return residual, allocations, warnings
+    return residual, warnings
 
 
-def _schedules(conn, p, debt, selected):
-    return {
-        f"commitment/{r['id']}": r
-        for r in conn.execute(
-            """
-    SELECT c.* FROM commitments c
-    WHERE c.settlement_date BETWEEN ? AND ? AND
-      (c.source_kind='manual' OR (c.source_kind IN ('planned','recurring_rule') AND
-       EXISTS (SELECT 1 FROM commitment_sources s WHERE s.commitment_id=c.id
-               GROUP BY s.commitment_id HAVING MIN(s.to_account_id)=? AND MAX(s.to_account_id)=?
-               AND COUNT(s.to_account_id)=COUNT(*))))""",
-            (p.as_of_date, p.through, debt, debt),
-        )
-        if r["account_id"] in selected
-    }
-
-
-def _linked_payments(conn, p, debt, schedules, events, paid, allocations):
-    # A settlement and a contract allocation describe opposite legs of the same
-    # transfer. Never infer the paid portion from an amount or date alone.
-    debt_transfers = {
-        row[0]
-        for row in conn.execute(
-            """
-        SELECT DISTINCT l.transaction_id FROM commitment_allocations l
-        JOIN postings p ON p.txn_id=l.transaction_id
-        WHERE p.account_id=? AND p.amount>0 AND l.stage='settlement'""",
-            (debt,),
-        )
-    }
-    settlements = defaultdict(Counter)
-    required = set()
-    for link in links(conn):
-        key = f"commitment/{link['commitment_id']}"
-        if (
-            key not in schedules
-            or link["stage"] != "settlement"
-            or link["allocated_date"] > p.as_of_date
-        ):
+def _schedules(conn, p, debt, dues, splits):
+    schedules = {}
+    for row in conn.execute(
+        """
+        SELECT c.*, EXISTS (
+            SELECT 1 FROM commitment_sources s WHERE s.commitment_id=c.id
+            GROUP BY s.commitment_id HAVING MIN(s.to_account_id)=? AND MAX(s.to_account_id)=?
+                AND COUNT(s.to_account_id)=COUNT(*)
+        ) AS debt_only FROM commitments c
+        WHERE c.settlement_date BETWEEN ? AND ?
+        AND c.source_kind IN ('manual','planned','recurring_rule')""",
+        (debt, debt, p.as_of_date, p.through),
+    ):
+        if row["account_id"] not in p.account_ids:
             continue
-        if (
-            schedules[key]["source_kind"] == "manual"
-            and link["transaction_id"] not in debt_transfers
-        ):
-            continue
+        key = f"commitment/{row['id']}"
+        # A verified alias can have several recipients. Even a partial settlement
+        # held back from the cash table still needs an unambiguous destination.
+        recipients = splits.get(row["id"], ())
+        day = date.fromisoformat(row["settlement_date"])
+        if day in dues and any(account == debt for account, _ in recipients):
+            raise DomainValidationError(
+                f"{day} {key} 복합 분개에서 대출 이자와 다른 지출을 구분할 수 없습니다"
+            )
+        if row["source_kind"] == "manual" or row["debt_only"]:
+            schedules[key] = row
+    return schedules
+
+
+def _payment_owners(loans, as_of):
+    """Loan allocations validate the live posting, transaction version and account type."""
+    owners = defaultdict(Counter)
+    for loan in loans.values():
+        for entry in loan["allocations"]:
+            if entry["posting_date"] > as_of or entry["needs_relink"]:
+                continue
+            if entry["kind"] in ("interest", "regular_principal"):
+                owners[entry["transaction_id"]][
+                    loan["id"], entry["statement_date"]
+                ] += int(entry["allocated_amount"])
+    return owners
+
+
+def _settlement_postings(conn, debt):
+    transfers = set()
+    funding = defaultdict(list)
+    for txn, account, amount in conn.execute("""
+        SELECT txn_id, account_id, amount FROM postings WHERE txn_id IN
+        (SELECT transaction_id FROM commitment_allocations WHERE stage='settlement'
+         UNION SELECT transaction_id FROM allocation_occurrences)"""):
+        if amount > 0 and account == debt:
+            transfers.add(txn)
+        elif amount < 0:
+            funding[txn].append(account)
+    return transfers, funding
+
+
+def _linked_payments(conn, p, loans, schedules, cash, paid):
+    # Cash credits identify the outflow, loan allocations its opposite legs.
+    if not schedules:
+        return {}, set()
+    owners = _payment_owners(loans, p.as_of_date)
+    transfers, funding = _settlement_postings(conn, loans[p.loan_id]["account_id"])
+    stale = defaultdict(set)
+    for link in links(
+        conn, " WHERE l.stage='settlement' AND l.allocated_date<=?", (p.as_of_date,)
+    ):
         if link["needs_relink"]:
-            raise DomainValidationError(f"{key} 실제 결제를 다시 연결하세요")
-        settlements[key][link["transaction_id"]] += link["allocated_amount"]
-    pending = {
-        event.source_key: -event.confirmed for event in events if event.confirmed
+            stale[f"commitment/{link['commitment_id']}"].add(link["transaction_id"])
+    settlements = defaultdict(list)
+    claims = Counter()
+    for (schedule, txn, account), value in cash.credits.items():
+        if value:
+            settlements[f"commitment/{schedule}"].append((txn, account, value))
+            claims[txn] += 1
+    unmatched = {
+        stamp
+        for txn, entries in owners.items()
+        if not claims[txn]
+        for contract, stamp in entries
+        if contract == p.loan_id
     }
+    pending = {
+        event.source_key: -event.confirmed for event in cash.events if event.confirmed
+    }
+    required = set()
+    candidates = {}
     for key, row in schedules.items():
         stamp = row["settlement_date"]
-        if row["source_kind"] == "manual" and key not in settlements:
-            continue
         day = date.fromisoformat(stamp)
-        amount = pending.get(key, 0)
-        if amount == row["amount"]:
-            continue
-        required.add(key)
         evidence = settlements[key]
+        transactions = stale[key] | {txn for txn, _, _ in evidence}
         if (
-            day not in paid
-            or sum(paid[day]) != amount
-            or sum(evidence.values()) != row["amount"] - amount
-            or any(allocations[stamp, txn] != value for txn, value in evidence.items())
+            row["source_kind"] == "manual"
+            and transactions
+            and stamp not in unmatched
+            and not any(txn in owners or txn in transfers for txn in transactions)
         ):
-            raise DomainValidationError(
-                f"{stamp} {key} 결제와 계약 명세의 분개 연결을 확인하세요"
-            )
-    return required
+            continue
+        if stale[key]:
+            raise DomainValidationError(f"{key} 실제 결제를 다시 연결하세요")
+        amount = pending.get(key, 0)
+        if amount == row["amount"] and not evidence:
+            candidates[key] = row
+            continue
+        error = f"{stamp} {key} 결제와 계약 명세의 분개 연결을 확인하세요"
+        contracts = set()
+        for txn, account, value in evidence:
+            allocation = owners[txn]
+            if (
+                len(allocation) != 1
+                or claims[txn] != 1
+                or account != row["account_id"]
+                or funding[txn] != [account]
+            ):
+                raise DomainValidationError(error)
+            (contract, statement), allocated = next(iter(allocation.items()))
+            if statement != stamp or allocated != value:
+                raise DomainValidationError(error)
+            contracts.add(contract)
+        if (
+            len(contracts) != 1
+            or sum(value for _, _, value in evidence) != row["amount"] - amount
+        ):
+            raise DomainValidationError(error)
+        if p.loan_id not in contracts:
+            # Another contract owns the payment. Keep its residual cash event.
+            continue
+        if day not in paid or sum(paid[day]) != amount:
+            raise DomainValidationError(error)
+        candidates[key] = row
+        required.add(key)
+    return candidates, required
 
 
-def _candidates(conn, p, loan, dues, events, raw, schedules, required):
+def _rule_versions(inputs):
+    # A numeric rule id and even the entire payload may be reused after deletion.
+    revisions = dict(inputs.ancestor_versions)
+    revisions[inputs.scenario.id] = inputs.scenario.version
+    revisions[1] = inputs.actual_rule_revision
+    return {
+        rule.id: (rule.scenario_id, revisions[rule.scenario_id], rule_edit_token(rule))
+        for rule in (*inputs.actual_rules, *inputs.owned_rules)
+    }
+
+
+def _candidates(conn, p, loan, dues, cash, schedules, required):
+    rules = _rule_versions(cash.inputs)
     debt = loan["account_id"]
     warnings = []
     options = []
-    projections = {}
-    for item in raw:
-        if item.kind == "installment":
-            continue
-        key = (
-            f"planned/{item.id}"
-            if item.kind == "planned_transaction"
-            else f"recurring_rule/{item.id}/{item.date}"
-        )
-        projections[key] = item
+    projections = {
+        projection_key(item): item for item in cash.raw if item.kind != "installment"
+    }
     versions = dict(
         conn.execute(
             """SELECT id,edit_version FROM transactions
@@ -157,7 +227,7 @@ def _candidates(conn, p, loan, dues, events, raw, schedules, required):
             (p.as_of_date, p.through),
         )
     )
-    for event in events:
+    for event in cash.events:
         key = event.source_key
         amount = -(event.confirmed + event.forecast + event.assumptions)
         if amount <= 0:
@@ -165,11 +235,7 @@ def _candidates(conn, p, loan, dues, events, raw, schedules, required):
         if key in schedules:
             row = schedules[key]
             title = row["title"]
-            if (
-                row["source_kind"] == "manual"
-                and key not in required
-                and (event.date not in dues or row["amount"] != amount)
-            ):
+            if row["source_kind"] == "manual" and event.date not in dues:
                 continue
             safe = True
             version = row["version"]
@@ -184,7 +250,7 @@ def _candidates(conn, p, loan, dues, events, raw, schedules, required):
             version = (
                 versions[item.id]
                 if item.kind == "planned_transaction"
-                else item.postings
+                else (item.origin, rules[item.id])
             )
         else:
             continue
@@ -215,31 +281,22 @@ def payoff_preview(conn, sid, p):
     start, end = map(date.fromisoformat, (p.as_of_date, p.through))
     selected = set(p.account_ids)
     cash_accounts(conn, selected)
-    loan = next(
-        (
-            row
-            for row in loan_report(conn, p.as_of_date)["loans"]
-            if row["id"] == p.loan_id
-        ),
-        None,
-    )
+    loans = {row["id"]: row for row in loan_report(conn, p.as_of_date)["loans"]}
+    loan = loans.get(p.loan_id)
     if not loan or loan["account_grouped"]:
         raise DomainValidationError("말단 부채 계정의 계약을 확인하세요")
-    paid, allocations, warnings = _paid(conn, loan, p, dues)
+    paid, warnings = _paid(conn, loan, p)
     balances = SqliteLedgerQueries(conn).actual_krw_balances(start)
     close = sum(balances.get(key, 0) for key in selected)
-    events, notices, raw = cash_projection(conn, sid, start, end, selected)
+    cash = cash_snapshot(conn, sid, start, end, selected)
+    events, notices = cash.events, cash.notices
     if loan["annual_rate"] is None:
         raise DomainValidationError("기준일부터 적용할 금리 이력이 필요합니다")
     if p.extra > int(loan["closing_principal"]):
         raise DomainValidationError("추가 원금이 잔여 원금보다 큽니다")
-    schedules = _schedules(conn, p, loan["account_id"], selected)
-    required = _linked_payments(
-        conn, p, loan["account_id"], schedules, events, paid, allocations
-    )
-    options, skipped = _candidates(
-        conn, p, loan, dues, events, raw, schedules, required
-    )
+    schedules = _schedules(conn, p, loan["account_id"], dues, cash.sources.splits)
+    schedules, required = _linked_payments(conn, p, loans, schedules, cash, paid)
+    options, skipped = _candidates(conn, p, loan, dues, cash, schedules, required)
     warnings.extend(skipped)
     inputs = dict(p.model_dump(), extra=str(p.extra), regular=str(p.regular))
     identity = dict(scenario_id=sid, inputs=inputs)
