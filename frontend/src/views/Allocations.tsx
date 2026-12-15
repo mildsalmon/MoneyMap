@@ -34,6 +34,7 @@ type Report = {
   unallocated: string;
   rows: Record<Purpose, Row>;
   period: string[];
+  expense_accounts: { id: number; name: string }[];
   accounts: { id: number; name: string; type: string; archived: number }[];
   plans: { id: number; title: string; amount: string; purposes: Purpose[]; status: string }[];
 };
@@ -45,6 +46,59 @@ type Draft = {
   accounts?: number[];
   plans?: number[];
 };
+
+function validReport(data: Report) {
+  const integer = (v: unknown) => typeof v === "string" && /^-?\d+$/.test(v);
+  const decimal = (v: unknown) => v === null || (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v));
+  const ids = (v: unknown) => Array.isArray(v) && v.every(Number.isSafeInteger);
+  if (
+    !data?.rows ||
+    ![data.salary, data.non_salary_income, data.income, data.unallocated].every(integer) ||
+    !Array.isArray(data.period) ||
+    !data.period.length ||
+    !data.period.every((m) => typeof m === "string") ||
+    !Array.isArray(data.expense_accounts) ||
+    !data.expense_accounts.every((a) => Number.isSafeInteger(a?.id) && typeof a.name === "string") ||
+    !Array.isArray(data.accounts) ||
+    !data.accounts.every(
+      (a) =>
+        Number.isSafeInteger(a?.id) &&
+        typeof a.name === "string" &&
+        typeof a.type === "string" &&
+        [0, 1].includes(a.archived),
+    ) ||
+    !Array.isArray(data.plans) ||
+    !data.plans.every(
+      (p) =>
+        Number.isSafeInteger(p?.id) &&
+        typeof p.title === "string" &&
+        integer(p.amount) &&
+        typeof p.status === "string" &&
+        Array.isArray(p.purposes) &&
+        p.purposes.every((key) => Object.hasOwn(labels, key)),
+    )
+  )
+    return false;
+  return (Object.keys(labels) as Purpose[]).every((key) => {
+    const r = data.rows[key];
+    return (
+      r &&
+      Number.isSafeInteger(r.version) &&
+      Number.isSafeInteger(r.confirmed_months) &&
+      ids(r.account_ids) &&
+      ids(r.commitment_ids) &&
+      ids(r.duplicates) &&
+      [r.actual, r.pending_planned].every(integer) &&
+      [r.target_amount, r.goal, r.remaining].every((v) => v === null || integer(v)) &&
+      [r.target_ratio, r.average, r.actual_ratio].every(decimal) &&
+      r.net &&
+      typeof r.net === "object" &&
+      r.account_averages &&
+      typeof r.account_averages === "object" &&
+      r.account_ids.every((id) => r.duplicates.includes(id) || (integer(r.net[id]) && decimal(r.account_averages[id])))
+    );
+  });
+}
 
 function won(value: Amount) {
   if (value === null) return "—";
@@ -72,11 +126,18 @@ export function Allocations({ gen }: { gen: number }) {
   const [message, setMessage] = useState("");
   const retry = useRef({ body: "", id: "" });
   const path = "/allocations?" + new URLSearchParams({ month, months, income_basis: basis, rounding });
-  const { data, error, reload } = useQuery(path + ":" + gen, (signal) => req<Report>(path, { signal }));
+  const { data, error, reload } = useQuery(path + ":" + gen, async (signal) => {
+    const result = await req<Report>(path, { signal });
+    if (!validReport(result)) throw new Error("배분표 응답을 확인할 수 없습니다.");
+    return result;
+  });
   const start = month + "-01";
-  const end = monthEnd(month, todayIso());
+  const end = monthEnd(month);
   const name = (id: number) => data?.accounts.find((a) => a.id === id)?.name ?? "계정 #" + id;
-  const unsettled = data?.plans.filter((p) => p.status !== "confirmed" && p.amount !== "0");
+  const unsettled = data?.plans.filter(
+    (p) => ["pending_duplicate", "pending_unmapped"].includes(p.status) && p.amount !== "0",
+  );
+  const review = data?.plans.filter((p) => p.status === "needs_review");
 
   function editor(edit: Draft, row: Row) {
     const goal = edit.goal ?? { ratio: row.target_ratio !== null, value: row.target_ratio ?? row.target_amount ?? "" };
@@ -99,6 +160,7 @@ export function Allocations({ gen }: { gen: number }) {
       try {
         const receipt = await req<{ id: number; version: number }>("/allocations", {
           method: "POST",
+          signal: AbortSignal.timeout(15000),
           body: JSON.stringify({ ...command, request_id: retry.current.id }),
         });
         if (!Number.isSafeInteger(receipt?.id) || receipt.id <= 0 || receipt.version !== row.version + 1)
@@ -110,9 +172,11 @@ export function Allocations({ gen }: { gen: number }) {
       } catch (e) {
         if (e instanceof ApiError && e.status === 409) reload();
         setMessage(
-          e instanceof ApiError && e.status === 422
-            ? "금액은 원 단위 정수로, 비율은 0~100 사이로 입력하세요."
-            : (e as Error).message,
+          e instanceof DOMException && e.name === "TimeoutError"
+            ? "저장 시간이 초과됐습니다. 같은 내용으로 다시 저장하세요."
+            : e instanceof ApiError && e.status === 422
+              ? "금액은 원 단위 정수로, 비율은 0~100 사이로 입력하세요."
+              : (e as Error).message,
         );
       } finally {
         setSaving(false);
@@ -300,12 +364,20 @@ export function Allocations({ gen }: { gen: number }) {
           </dl>
           <p>
             입금월 기준 소득에서 실제와 미결 예정을 뺀 금액입니다. 소비에는 이자와 환불을 반영하고, 나머지는 선택한
-            계정의 순납입을 합산합니다.
+            자산의 순납입과 부채 원금 상환액을 합산합니다. 실제 금액은 한 계정이면 해당 계정으로, 여러 계정이면 월 전체
+            거래로 연결됩니다. 계정명을 누르면 해당 계정만 볼 수 있습니다.
           </p>
           <p>
             {data.period[0]} ~ {month} · 목표를 저장한 달은 0원도 평균에 포함합니다. 미설정·계정 중복 월은 제외합니다.
           </p>
           {data.income === "0" && <p>기준 소득이 0원이어서 비율을 계산할 수 없습니다.</p>}
+          {!!review?.length && (
+            <p role="alert">
+              납부 확인 필요 · {review.map((p) => p.title + " #" + p.id).join(", ")} · 이전 일정의 납부 이력이 불분명해
+              합산에서 제외했습니다.
+              <Link to={"/rules/commitments?month=" + month}>일정에서 납부 내역 확인</Link>
+            </p>
+          )}
           {!!unsettled?.length && (
             <p role="alert">
               합산 보류 · {unsettled.map((p) => p.title + " #" + p.id + " " + won(p.amount)).join(", ")} · 목표 설정에서
@@ -315,6 +387,13 @@ export function Allocations({ gen }: { gen: number }) {
           <div className="allocation-grid">
             {(Object.keys(labels) as Purpose[]).map((p) => {
               const r = data.rows[p];
+              const contributing = r.account_ids.filter((id) => id in r.net);
+              const drillIds = p === "spending" ? data.expense_accounts.map((a) => a.id) : contributing;
+              const actual = (
+                <>
+                  실제 {won(r.actual)} ({r.actual_ratio === null ? "—" : r.actual_ratio + "%"})
+                </>
+              );
               return (
                 <article key={p} data-purpose={p}>
                   <h2>{labels[p]}</h2>
@@ -340,22 +419,33 @@ export function Allocations({ gen }: { gen: number }) {
                     </div>
                   </dl>
                   <div className="allocation-links">
-                    <Link to={`/transactions?start=${start}&end=${end}`}>
-                      실제 {won(r.actual)} ({r.actual_ratio === null ? "—" : r.actual_ratio + "%"})
-                    </Link>
+                    {drillIds.length === 1 ? (
+                      <AccountHistoryLink accountId={drillIds[0]} start={start} end={end} includeChildren={false}>
+                        {actual}
+                      </AccountHistoryLink>
+                    ) : (
+                      <Link to={`/transactions?start=${start}&end=${end}`}>{actual}</Link>
+                    )}
                     <Link to={"/rules/commitments?month=" + month}>예정 {won(r.pending_planned)}</Link>
                   </div>
-                  {r.account_ids
-                    .filter((id) => id in r.net)
-                    .map((id) => (
-                      <div key={id}>
-                        <AccountHistoryLink accountId={id} start={start} end={end} includeChildren={false}>
-                          {name(id)}
+                  {p === "spending" && (
+                    <div className="allocation-links">
+                      {data.expense_accounts.map((a) => (
+                        <AccountHistoryLink key={a.id} accountId={a.id} start={start} end={end} includeChildren={false}>
+                          {a.name}
                         </AccountHistoryLink>
-                        {" 순납입 "}
-                        {won(r.net[id])} · 월평균 {won(r.account_averages[id])}
-                      </div>
-                    ))}
+                      ))}
+                    </div>
+                  )}
+                  {contributing.map((id) => (
+                    <div key={id}>
+                      <AccountHistoryLink accountId={id} start={start} end={end} includeChildren={false}>
+                        {name(id)}
+                      </AccountHistoryLink>
+                      {" 순납입 "}
+                      {won(r.net[id])} · 월평균 {won(r.account_averages[id])}
+                    </div>
+                  ))}
                   {draft?.purpose === p ? (
                     editor(draft, r)
                   ) : (

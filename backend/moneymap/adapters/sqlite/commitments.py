@@ -41,17 +41,25 @@ def links(conn, where="", params=()):
     )
 
 
-def commitment_report(conn, month, as_of, rollover="none", transaction_id=None):
-    """Caller owns the read snapshot, including any downstream reports."""
+def confirmed_schedules(conn, due_month=None):
+    """Include every month for cash reporting, or only one due month for allocations."""
+    params = (due_month,) if due_month else ()
+    where = " WHERE substr(due_date,1,7)=?" if due_month else ""
+    scope = " WHERE l.commitment_id IN (SELECT id FROM commitments" + where + ")" if due_month else ""
     allocations = defaultdict(list)
-    for link in links(conn):
+    for link in links(conn, scope, params):
         item = dict(link, allocated_amount=str(link["allocated_amount"]))
         item["needs_relink"] = bool(item["needs_relink"])
         allocations[item["commitment_id"]].append(item)
-    rows = [
+    return [
         dict(r, amount=str(r["amount"]), allocations=allocations[r["id"]])
-        for r in conn.execute("SELECT * FROM commitments ORDER BY due_date,id")
+        for r in conn.execute("SELECT * FROM commitments" + where + " ORDER BY due_date,id", params)
     ]
+
+
+def commitment_report(conn, month, as_of, rollover="none", transaction_id=None):
+    """Caller owns the read snapshot, including any downstream reports."""
+    rows = confirmed_schedules(conn)
     postings = []
     if transaction_id:
         postings = [

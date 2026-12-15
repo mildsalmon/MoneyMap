@@ -182,6 +182,7 @@ def test_monthly_allocation_and_partial_payment(client):
     assert data["salary"] == "100" and data["non_salary_income"] == "0"
     assert data["unallocated"] == "31"
     rows = data["rows"]
+    assert {a["id"] for a in data["expense_accounts"]} == {expense, interest}
     assert [
         rows[p]["actual"] for p in ("spending", "investment", "debt_principal")
     ] == ["30", "10", "5"]
@@ -220,16 +221,13 @@ def test_confirmed_zero_missing_conflicts_and_options(client):
     )
     assert data["rows"]["savings"]["duplicates"] == [a]
     save(client, target("investment", version=1))
+    assert report(client)["plans"][0]["status"] == "pending_unmapped"
+    assert report(client)["unallocated"] == "-5"
+    commitments.save(client, commitments.schedule(**plan, account_id=bank, amount="4"))
+    save(client, target("savings", a, version=1, commitment_ids=[plan["id"]]))
+    assert report(client)["rows"]["savings"]["pending_planned"] == "4"
     assert report(client)["unallocated"] == "-9"
-    for p in ["savings", "investment"]:
-        save(
-            client,
-            target(
-                p,
-                version=report(client)["rows"][p]["version"],
-                commitment_ids=[plan["id"]],
-            ),
-        )
+    save(client, target("investment", version=2, commitment_ids=[plan["id"]]))
     assert report(client)["plans"][0]["status"] == "pending_duplicate"
 
 
@@ -416,3 +414,265 @@ def test_scheduled_transfer_within_same_purpose_is_neutral(client):
     (group,) = commitments.report(client)["candidates"]
     commitments.confirm(client, group)
     assert report(client)["unallocated"] == "0"
+
+
+def rule(client, source, destination, amount=30):
+    response = client.post(
+        "/api/rules",
+        json=dict(
+            description="배분",
+            from_account_id=source,
+            to_account_id=destination,
+            amount=amount,
+            schedule="monthly:10",
+            start_date="2026-01-10",
+            end_date="2026-01-10",
+        ),
+    )
+    assert response.is_success
+    return response.json()["id"]
+
+
+@pytest.mark.parametrize("split", [True, False])
+def test_generated_outflows_survive_rule_deletion_but_not_transaction_reuse(
+    client, monkeypatch, split
+):
+    from test_actual_rule_editing import at
+    from test_transaction_edit import body, put
+
+    at(monkeypatch, "2026-01-20")
+    bank = test_api.make_account(client, "현금", "asset")
+    cost = test_api.make_account(client, "식비", "expense")
+    rule_id = rule(client, bank, cost)
+    if not split:
+        plan = commitments.confirm(client, commitments.report(client)["candidates"][0])
+    (generated,) = client.post("/api/materialize").json()["transactions"]
+    tx = detail(client, generated["id"])
+    if split:
+        change = body(tx)
+        next(p for p in change["postings"] if p["amount"] > 0)["amount"] = 15
+        change["postings"].append(
+            dict(account_id=test_api.make_account(client, "외식", "expense"), amount=15)
+        )
+        assert put(client, tx, change).is_success
+        plan = commitments.confirm(client, commitments.report(client)["candidates"][0])
+    save(client, target("spending", commitment_ids=[plan["id"]]))
+    assert report(client)["unallocated"] == "-30"
+    assert client.delete(f"/api/rules/{rule_id}").is_success
+    assert report(client)["unallocated"] == "-30"
+    assert client.delete(f"/api/transactions/{tx['id']}").is_success
+    assert report(client)["rows"]["spending"]["pending_planned"] == "30"
+    assert rule(client, bank, cost) == rule_id
+    (new,) = client.post("/api/materialize").json()["transactions"]
+    assert new["id"] == tx["id"]
+    assert report(client)["unallocated"] == "-60"
+
+
+def apply_payment(client, plan, txn, amount):
+    (link,) = commitments.report(client, transaction_id=txn)["postings"]
+    return commitments.save(
+        client,
+        dict(
+            **plan,
+            request_id=str(uuid4()),
+            stage="payment",
+            transaction_id=txn,
+            transaction_version=link["transaction_version"],
+            posting_id=link["posting_id"],
+            allocated_amount=str(amount),
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "mode,expected",
+    [("distinct", "0"), ("shared", "20"), ("prepaid", "20"), ("rule", "10")],
+)
+def test_correlate_installment_and_schedule_credits(client, mode, expected):
+    import test_installments as installments
+
+    a = installments.setup(client)
+    installments.purchase(
+        client,
+        a,
+        date="2025-12-15",
+        principal=60,
+        months=2,
+        first_due_date="2026-01-10",
+    )
+    row = installments.plans(client)[0]["installments"][0]
+
+    def pay(amount):
+        return installments.transaction(
+            client, a["card"], a["cash"], amount, date="2026-01-10"
+        )
+
+    def assign(tx, amount):
+        result = installments.allocate(client, tx, [(row["id"], amount)])
+        assert result.is_success, result.text
+
+    if mode == "rule":
+        rule(client, a["cash"], a["card"])
+    if mode == "prepaid":
+        tx = pay(10)
+        assign(tx, 10)
+    (group,) = commitments.report(client)["candidates"]
+    kind = "recurring_rule" if mode == "rule" else "installment"
+    picked = next(o for o in group["options"] if o["kind"] == kind)
+    plan = commitments.save(
+        client,
+        dict(
+            request_id=str(uuid4()),
+            version=0,
+            month="2026-01",
+            token=group["token"],
+            source_key=picked["key"],
+        ),
+    )
+    save(client, target("debt_principal", a["card"]))
+    if mode == "rule":
+        assign(pay(20), 20)
+    else:
+        if mode != "prepaid":
+            tx = pay(10)
+            assign(tx, 10)
+        if mode == "distinct":
+            apply_payment(client, plan, pay(20), 20)
+        else:
+            apply_payment(client, plan, tx, 10)
+    result = report(client)
+    assert result["rows"]["debt_principal"]["pending_planned"] == expected
+    assert result["unallocated"] == "-30"
+
+
+def test_manual_outflow_is_not_a_deposit_and_transfers_balance(client, monkeypatch):
+    from test_actual_rule_editing import at
+
+    at(monkeypatch, "2026-01-20")
+    a, b = [test_api.make_account(client, name, "asset") for name in ["저축", "증권"]]
+    save(client, target("savings", a))
+    save(client, target("investment", b))
+    rent = commitments.save(client, commitments.schedule(account_id=a))
+    data = report(client)
+    assert data["plans"][0]["status"] == "pending_unmapped"
+    assert data["rows"]["savings"]["pending_planned"] == "0"
+    save(client, target("spending", commitment_ids=[rent["id"]]))
+    data = report(client)
+    assert data["rows"]["spending"]["pending_planned"] == "30"
+    assert data["rows"]["savings"]["pending_planned"] == "-30"
+    save(client, target("spending", version=1))
+    rule(client, a, b)
+    commitments.confirm(client, commitments.report(client)["candidates"][0])
+    data = report(client)
+    assert data["rows"]["savings"]["pending_planned"] == "-30"
+    assert data["rows"]["investment"]["pending_planned"] == "30"
+    assert data["unallocated"] == "0"
+    assert client.post("/api/materialize").json()["created"] == 1
+    data = report(client)
+    assert data["unallocated"] == "0"
+    assert data["rows"]["investment"]["pending_planned"] == "0"
+    assert data["rows"]["savings"]["actual"] == "-30"
+
+
+def test_borrowing_and_refinancing_are_not_principal_payments(client):
+    bank = test_api.make_account(client, "통장", "asset")
+    a, b = [
+        test_api.make_account(client, name, "liability")
+        for name in ["기존 대출", "신규 대출"]
+    ]
+    save(client, target("debt_principal", a, b))
+    transfer(client, bank, a, 100)
+    transfer(client, a, bank, 5)
+    transfer(client, a, b, 95)
+    result = report(client)
+    row = result["rows"]["debt_principal"]
+    assert row["actual"] == row["average"] == "5"
+    assert row["net"] == {str(a): "5", str(b): "0"}
+    assert result["unallocated"] == "-5"
+
+
+@pytest.mark.parametrize("detached", [False, True])
+def test_migrate_existing_occurrence_or_hold_unknown_source(monkeypatch, detached):
+    from fastapi.testclient import TestClient
+    from test_actual_rule_editing import at
+
+    at(monkeypatch, "2026-01-20")
+    with monkeypatch.context() as patch:
+        patch.setattr(database, "MIGRATIONS", database.MIGRATIONS[:18])
+        with TestClient(test_api.create_app(":memory:")) as c:
+            bank = test_api.make_account(c, "통장", "asset")
+            expense = test_api.make_account(c, "소비", "expense")
+            rid = rule(c, bank, expense)
+            receipt = commitments.confirm(c, commitments.report(c)["candidates"][0])
+            assert c.post("/api/materialize").json()["created"] == 1
+            if detached:
+                assert c.delete(f"/api/rules/{rid}").is_success
+            patch.undo()
+            with closing(connect(c.app.state.db_path)) as db:
+                init_db(db)
+            if not detached:
+                assert c.delete(f"/api/rules/{rid}").is_success
+            save(c, target("spending", commitment_ids=[receipt["id"]]))
+            data = report(c)
+            assert data["unallocated"] == "-30"
+            if detached:
+                assert data["plans"][0]["status"] == "needs_review"
+                tid = c.get("/api/transactions").json()[0]["id"]
+                apply_payment(c, receipt, tid, 30)
+                assert report(c)["plans"][0]["status"] == "confirmed"
+
+
+def test_two_credit_legs_in_one_transaction_pay_distinct_amounts(client):
+    import test_installments as installments
+
+    a = installments.setup(client)
+    other = test_api.make_account(client, "별도 출금", "asset")
+    installments.purchase(
+        client,
+        a,
+        date="2025-12-15",
+        principal=60,
+        months=2,
+        first_due_date="2026-01-10",
+    )
+    item = installments.plans(client)[0]["installments"][0]
+    plan = commitments.confirm(client, commitments.report(client)["candidates"][0])
+    save(client, target("debt_principal", a["card"]))
+    tx = client.post(
+        "/api/transactions",
+        json=dict(
+            date="2026-01-10",
+            description="분할 상환",
+            postings=[
+                dict(account_id=a["card"], amount=30),
+                dict(account_id=a["cash"], amount=-10),
+                dict(account_id=other, amount=-20),
+            ],
+        ),
+    ).json()
+    assert installments.allocate(client, tx["id"], [(item["id"], 10)]).is_success
+    legs = commitments.report(client, transaction_id=tx["id"])["postings"]
+    for leg in sorted(legs, key=lambda item: -int(item["amount"])):
+        plan = commitments.save(
+            client,
+            dict(
+                **plan,
+                request_id=str(uuid4()),
+                stage="payment",
+                transaction_id=tx["id"],
+                transaction_version=leg["transaction_version"],
+                posting_id=leg["posting_id"],
+                allocated_amount=leg["amount"],
+            ),
+        )
+        assert report(client)["unallocated"] == "-30"
+
+
+def test_confirmed_report_skips_candidate_generation(client, monkeypatch):
+    from moneymap.adapters.sqlite import commitments as adapter
+
+    def unexpected(*args):
+        pytest.fail("월 배분표에서 전체 후보를 만들었습니다")
+
+    monkeypatch.setattr(adapter, "candidates", unexpected)
+    assert report(client)["plans"] == []

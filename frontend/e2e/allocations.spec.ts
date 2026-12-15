@@ -90,7 +90,7 @@ test("목표와 실적, 중복 해제, 충돌 후 재저장, 원거래와 일정
       title: tag,
       amount: "4",
       due_date: month + "-15",
-      account_id: a,
+      account_id: bank,
     });
     const target = (purpose: string, account_ids: number[], changes = {}) =>
       post("/allocations", {
@@ -113,6 +113,7 @@ test("목표와 실적, 중복 해제, 충돌 후 재저장, 원거래와 일정
     await row.getByLabel("목표 비율").fill("30");
     await row.getByRole("button", { name: tag + "적금" }).click();
     await row.getByRole("button", { name: tag + "예금" }).click();
+    await row.getByRole("button", { name: new RegExp(tag + " ·") }).click();
     await touch(page);
     const attempts: string[] = [];
     await page.route(
@@ -263,4 +264,103 @@ test("저장 한도를 넘는 예정 합계와 미배분액도 원 단위로 표
   await expect(page.locator('[data-purpose="spending"]')).toContainText("예정 ₩18,446,744,073,709,551,614");
   await touch(page);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+for (const kind of ["savings", "spending"])
+  test("당월 27일 거래를 실제와 계정 링크에서 월말까지 조회한다 · " + kind, async ({ page, request }, info) => {
+    const month = (kind === "savings" ? 2008 : 2010) + info.repeatEachIndex + "-12";
+    await page.clock.setFixedTime(new Date(month + "-15T03:00:00Z"));
+    const tag = "말일검산" + Date.now();
+    const account = async (name: string, type = "asset") =>
+      (await (await request.post(base + "/accounts", { data: { type, name: tag + name } })).json()).id;
+    const bank = await account("통장"),
+      label = kind === "savings" ? "적금" : "식비",
+      saving = await account(label, kind === "savings" ? "asset" : "expense");
+    const tx = await request.post(base + "/transactions", {
+      data: {
+        date: month + "-27",
+        description: tag,
+        postings: [
+          { account_id: saving, amount: 30 },
+          { account_id: bank, amount: -30 },
+        ],
+      },
+    });
+    expect(tx.ok()).toBeTruthy();
+    try {
+      const response = await request.post(base + "/allocations", {
+        data: {
+          request_id: crypto.randomUUID(),
+          month,
+          purpose: kind,
+          version: 0,
+          target_amount: "30",
+          account_ids: kind === "savings" ? [saving] : [],
+        },
+      });
+      expect(response.ok()).toBeTruthy();
+      for (const name of [/실제/, tag + label]) {
+        await page.goto("/statistics/allocations");
+        const row = page.locator(`[data-purpose="${kind}"]`);
+        await expect(row).toContainText("실제 ₩30");
+        await row.getByRole("link", { name }).click();
+        await expect(page).toHaveURL(/\/transactions\?/);
+        const params = new URL(page.url()).searchParams;
+        expect(params.get("end")).toEqual(month + "-31");
+        expect(params.get("account_id")).toEqual(String(saving));
+        await expect(page.getByRole("row").filter({ hasText: tag })).toContainText(month + "-27");
+      }
+    } finally {
+      await request.delete(base + "/transactions/" + (await tx.json()).id);
+    }
+  });
+
+test("비정상 200 응답 후 메뉴를 유지하고 다시 조회한다", async ({ page }) => {
+  for (const broken of [{}, { plans: [], accounts: [], rows: {}, period: [] }]) {
+    await page.route("**/api/allocations?*", (route) => route.fulfill({ json: broken }));
+    await page.goto("/statistics/allocations");
+    await expect(page.getByRole("alert")).toContainText("응답");
+    await expect(page.getByRole("navigation", { name: "주 메뉴" })).toBeVisible();
+    await page.unroute("**/api/allocations?*");
+    await page.getByRole("button", { name: "다시 조회" }).click();
+    await expect(page.getByText("미배분액")).toBeVisible();
+  }
+});
+
+test("저장 시간 초과 후 잠금을 풀고 같은 요청 번호로 재시도한다", async ({ page }, info) => {
+  const month = 2008 + info.repeatEachIndex + "-11";
+  const ids: string[] = [];
+  await page.addInitScript(() => {
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    AbortSignal.timeout = (ms) => timeout(ms === 15000 ? 300 : ms);
+  });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/allocations", async (route) => {
+    ids.push(route.request().postDataJSON().request_id);
+    if (ids.length === 1) {
+      await route.fetch();
+      await gate;
+      await route.abort();
+    } else await route.continue();
+  });
+  await page.goto("/statistics/allocations?month=" + month);
+  const row = page.locator('[data-purpose="spending"]');
+  await row.getByText("목표 설정").click();
+  await row.getByLabel("목표 금액").fill("45");
+  await row.getByText("저장", { exact: true }).click();
+  try {
+    await expect(page.getByRole("status")).toContainText("시간");
+    await expect(page.getByLabel("소득 기준")).toBeEnabled();
+    await expect(row.getByLabel("목표 금액")).toHaveValue("45");
+  } finally {
+    release();
+  }
+  await row.getByText("저장", { exact: true }).click();
+  await expect(row).toContainText("목표₩45");
+  expect(ids).toEqual([ids[0], ids[0]]);
+  await page.getByRole("button", { name: "거래 내역", exact: true }).click();
+  await expect(page).toHaveURL(/\/transactions/);
 });

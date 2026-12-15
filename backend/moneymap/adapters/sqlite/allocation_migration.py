@@ -7,6 +7,76 @@ def migrate_allocations(conn):
     _execute_script(
         conn,
         """
+-- Either confirmation or materialization can happen first. Keep the link
+-- when deleting a rule detaches its transactions and cascades source aliases.
+CREATE TABLE allocation_occurrences (
+ commitment_id INTEGER NOT NULL REFERENCES commitments(id) ON DELETE CASCADE,
+ transaction_id INTEGER REFERENCES transactions(id) ON DELETE SET NULL,
+ to_account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+ UNIQUE(commitment_id,transaction_id)
+);
+CREATE INDEX allocation_occurrence_transaction ON allocation_occurrences(transaction_id);
+
+INSERT INTO allocation_occurrences
+ SELECT s.commitment_id,t.id,s.to_account_id FROM commitment_sources s
+ JOIN commitments c ON c.id=s.commitment_id
+ JOIN transactions t ON t.source_rule_id=s.rule_id AND t.date=c.occurrence_date;
+
+CREATE TRIGGER allocation_confirmed_rule AFTER INSERT ON commitment_sources
+WHEN NEW.rule_id IS NOT NULL
+BEGIN
+ INSERT INTO allocation_occurrences
+ SELECT NEW.commitment_id,t.id,NEW.to_account_id FROM transactions t
+ JOIN commitments c ON c.id=NEW.commitment_id
+ WHERE t.source_rule_id=NEW.rule_id AND t.date=c.occurrence_date;
+END;
+
+CREATE TRIGGER allocation_posted_rule AFTER INSERT ON transactions
+WHEN NEW.source_rule_id IS NOT NULL
+BEGIN
+ INSERT INTO allocation_occurrences
+ SELECT s.commitment_id,NEW.id,s.to_account_id FROM commitment_sources s
+ JOIN commitments c ON c.id=s.commitment_id
+ WHERE s.rule_id=NEW.source_rule_id AND c.occurrence_date=NEW.date;
+END;
+
+-- An installment candidate freezes the remaining balance. Capture credits
+-- already reflected in it, even when the same payment is later linked in #39.
+CREATE TABLE allocation_prior_payments (
+ commitment_id INTEGER NOT NULL REFERENCES commitments(id) ON DELETE CASCADE,
+ transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+ account_id INTEGER NOT NULL REFERENCES accounts(id),
+ amount INTEGER NOT NULL,
+ PRIMARY KEY(commitment_id,transaction_id,account_id)
+);
+CREATE TRIGGER allocation_confirmed_installment AFTER INSERT ON commitment_sources
+WHEN NEW.installment_id IS NOT NULL
+BEGIN
+ INSERT INTO allocation_prior_payments
+ SELECT NEW.commitment_id,a.transaction_id,p.cash_account_id,a.amount+a.interest+a.fee
+ FROM installment_allocations a JOIN installments i ON i.id=a.installment_id
+ JOIN installment_plans p ON p.id=i.plan_id
+ JOIN commitments c ON c.id=NEW.commitment_id
+ WHERE i.id=NEW.installment_id AND c.source_kind='installment'
+ AND a.kind IN ('payment','billed_payment');
+END;
+
+-- v18 cannot reconstruct an already detached rule or the timing of a
+-- payment against a partially confirmed installment. Wait for #39 review.
+CREATE TABLE allocation_review (
+ commitment_id INTEGER PRIMARY KEY REFERENCES commitments(id) ON DELETE CASCADE,
+ version INTEGER NOT NULL
+);
+INSERT INTO allocation_review
+ SELECT c.id,c.version FROM commitments c
+ WHERE (c.source_kind='recurring_rule' AND NOT EXISTS (
+   SELECT 1 FROM commitment_sources s WHERE s.commitment_id=c.id AND s.rule_id IS NOT NULL
+ )) OR (c.source_kind='installment' AND EXISTS (
+   SELECT 1 FROM commitment_sources s JOIN installments i ON s.installment_id=i.id
+   JOIN installment_allocations a ON a.installment_id=i.id
+   WHERE s.commitment_id=c.id AND c.amount<>i.principal AND a.kind IN ('payment','billed_payment')
+ ));
+
 CREATE TABLE allocation_targets (
  id INTEGER PRIMARY KEY,
  month TEXT NOT NULL CHECK(month > '0000-12' AND month GLOB '[0-9][0-9][0-9][0-9]-[01][0-9]' AND substr(month,6) BETWEEN '01' AND '12'),
