@@ -234,3 +234,61 @@ test('명세 차이와 금리 경계, 배분 한도, 월 실적 및 읽기 전�
     for (const id of ids) await request.delete(base + '/transactions/' + id);
   }
 });
+
+test('명세일 이후 상환은 기준일을 바꿔 편집하고 그룹화된 계약은 말단 계정으로 이전해 재연결한다', async ({ page, request }) => {
+  const { tag, debt, bank, contract } = await setup(request);
+  const statement = '2026-01-31', date = '2026-02-05';
+  const paid = await post(request, '/transactions', { description: tag, date,
+    postings: [{ account_id: debt, amount: 10 }, { account_id: bank, amount: -10 }] });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  try {
+    const first = await post(request, '/loans', { request_id: crypto.randomUUID(), version: 0, change: contract });
+    const next = await post(request, '/loans', { ...first, request_id: crypto.randomUUID(), change: {
+      action: 'statement', statement_date: statement, statement_balance: '80' } });
+    const tx = await (await request.get(base + '/transactions/' + paid.id)).json();
+    const posting = tx.postings.find((row: { account_id: number }) => row.account_id === debt);
+    await post(request, '/loans', { ...next, request_id: crypto.randomUUID(), change: { action: 'allocate',
+      kind: 'regular_principal', allocated_amount: '10', statement_date: statement, posting_id: posting.posting_id,
+      transaction_id: paid.id, transaction_version: tx.version } });
+    await page.goto(`${path}?id=${first.id}&date=${statement}`);
+    const details = page.locator('.loans details');
+    await details.locator('summary').click();
+    await expect(details).toContainText('기준일 이후 거래');
+    await expect(details).toContainText('기준일을 변경해 편집');
+    await expect(details).not.toContainText(/재연결 필요|변경됨|바뀌었습니다/);
+    await expect(details.getByRole('button', { name: /배분 수정|재연결/ })).toHaveCount(0);
+    await touch(page);
+    await page.getByLabel('기준일', { exact: true }).fill(date);
+    const entries = page.getByRole('article').filter({ hasText: '기준일까지의 분개 배분' });
+    await entries.getByRole('button', { name: '배분 수정' }).click();
+    await expect(button('저장')).toBeEnabled();
+    await button('취소').click();
+
+    const child = await post(request, '/accounts', { type: 'liability', name: tag + '자녀', parent_id: debt });
+    await page.getByRole('link', { name: '잔액 대사로 돌아가기' }).click();
+    await page.getByLabel('마감일', { exact: true }).fill(date);
+    const parent = page.locator('.loan-transfer').filter({ hasText: tag + 'liability' });
+    await expect(parent).toContainText('계정 그룹화됨');
+    await expect(parent).toContainText('소속 계약 기말 원금 합계 ₩70');
+    await touch(page);
+    await post(request, `/accounts/${debt}/reclassify-direct?to=${child.id}`, {});
+    await parent.getByRole('link', { name: tag }).click();
+    await expect(page.locator('.loans')).toContainText('말단 부채 계정으로 이전');
+    await expect(button('분개 연결')).toBeDisabled();
+    await button('계약 수정').click();
+    await expect(button('저장')).toBeDisabled();
+    await page.getByRole('combobox', { name: '부채 계정' }).selectOption(String(child.id));
+    await touch(page);
+    await button('저장').click();
+    await expect(page.locator('.loan-account')).toContainText(tag + '자녀');
+    await entries.getByRole('button', { name: '재연결' }).click();
+    const options = page.getByRole('combobox', { name: '실제 분개' });
+    await options.selectOption((await options.locator('option').filter({ hasText: tag }).getAttribute('value'))!);
+    await button('저장').click();
+    await expect(page.locator('.loan-account')).toContainText('소속 계약 기말 원금 합계 ₩70');
+    await expect(entries).not.toContainText('재연결 필요');
+    await touch(page);
+  } finally {
+    await request.delete(base + '/transactions/' + paid.id);
+  }
+});

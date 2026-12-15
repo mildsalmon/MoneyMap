@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Link, useBlocker, useSearchParams } from 'react-router-dom';
 import { ApiError, req } from '../api/core';
 import { kinds, loadLoans, type Account, type Entry, type Loan, type Posting, type Report } from '../api/loans';
@@ -31,6 +31,7 @@ export function useLoans(day: string, gen: number, postings: boolean) {
 export function AccountDebt({ account }: { account: Account }) {
   return <section className="panel loan-account">
     <h2>{account.name} · 계약 대사</h2>
+    {account.grouped && <p><strong>계정 그룹화됨 · 말단 부채 계정으로 이전 필요</strong> 원장 잔액에는 이 계정에 직접 기장한 금액만 포함합니다.</p>}
     <dl className="loan-metrics">
       <div><dt>계정 원장 부채 잔액</dt> <dd>{won(account.ledger_balance)}</dd></div>
       <div><dt>소속 계약 기말 원금 합계</dt> <dd>{won(account.contract_total)}</dd></div>
@@ -71,6 +72,7 @@ function LoanEditor({ draft, setDraft, loan, data, saving, save }: {
   const options = action === 'allocate' ? data.postings.filter(row => fields.kind === 'interest' ? row.type === 'expense'
     : row.account_id === loan?.account_id && (BigInt(row.amount) < 0n) === (fields.kind === 'drawdown')) : [];
   const source = options.find(row => postingKey(row) === fields.posting);
+  const needsTransfer = action === 'contract' && loan?.account_grouped && fields.account === String(loan.account_id);
   const conflict = draft.version !== (loan?.version ?? 0);
   const labels: Record<string, string> = { name: '계약명', account: '계정 번호', opening: '기초 원금', limit: '한도',
     day: '날짜', rate: '연이율 (%)', balance: '잔액', principal: '원금', interest: '이자', memo: '메모',
@@ -102,9 +104,10 @@ function LoanEditor({ draft, setDraft, loan, data, saving, save }: {
         <label>계약명<input required maxLength={100} {...bind('name')} /></label>
         <label>부채 계정<select required {...bind('account')}>
           <option value="">원화 계정 선택</option>
-          {data.accounts.filter(row => !row.archived || row.id === loan?.account_id).map(row =>
-            <option key={row.id} value={row.id}>{row.name} #{row.id}{row.archived && ' (보관)'}</option>)}
+          {data.accounts.filter(row => (!row.archived && !row.grouped) || row.id === loan?.account_id).map(row =>
+            <option key={row.id} value={row.id} disabled={row.grouped}>{row.name} #{row.id}{row.grouped ? ' (이전 필요)' : row.archived && ' (보관)'}</option>)}
         </select></label>
+        {loan?.account_grouped && <p>이전할 말단 부채 계정을 선택하세요. 저장 후 기존 배분은 모두 합계에서 빠지며 분개를 다시 연결해야 합니다.</p>}
         {amount('기초 원금', 'opening', true)}{amount('한도', 'limit')}
         <p>한도가 없으면 비워 두세요. 금액은 원 단위로 입력하세요.</p>
       </>}
@@ -135,7 +138,7 @@ function LoanEditor({ draft, setDraft, loan, data, saving, save }: {
         </select></label>
       </>}
       <div className="loan-actions">
-        <button className="btn primary" disabled={action === 'allocate' && !source}>{conflict ? '최신본에 저장' : '저장'}</button>
+        <button className="btn primary" disabled={needsTransfer || (action === 'allocate' && (!source || loan?.account_grouped))}>{conflict ? '최신본에 저장' : '저장'}</button>
         <button type="button" className="btn secondary" onClick={() => setDraft()}>취소</button>
       </div>
     </fieldset>
@@ -147,6 +150,7 @@ export function Loans({ gen }: { gen: number }) {
   const requested = params.get('date') ?? '';
   const date = validHistoryDate(requested) ? requested : todayIso();
   const { data, error, reload } = useLoans(date, gen, true);
+  const postingsById = useMemo(() => new Map(data?.postings.map(row => [row.posting_id, row])), [data?.postings]);
   const [draft, setDraft] = useState<Draft>();
   const [saving, setSaving] = useState(false);
   const [pending, setPending] = useState<Command | undefined>(recover);
@@ -201,12 +205,13 @@ export function Loans({ gen }: { gen: number }) {
     }
   }
   function entryLine(row: Entry) {
-    const source = data?.postings.find(item => item.posting_id === row.live_posting_id);
+    const source = row.live_posting_id === null ? undefined : postingsById.get(row.live_posting_id);
     return <li key={row.id}>
       {row.posting_date} · {kinds[row.kind]} {won(row.allocated_amount)} · 거래 #{row.transaction_id} · {row.description}
       {row.needs_relink ? <strong> 재연결 필요 · 합계 제외 (원분개 #{row.original_posting_id})</strong> : source &&
         <AccountHistoryLink pathname="/accounts/reconciliation/history" accountId={source.account_id} start={row.posting_date} end={row.posting_date} includeChildren={false}>거래 내역</AccountHistoryLink>}
-      <button className="btn secondary" disabled={locked} onClick={() => edit('allocate', String(row.id))}>{row.needs_relink ? '재연결' : '배분 수정'}</button>
+      {row.posting_date > date ? <span> · 기준일 이후 거래입니다. 기준일을 변경해 편집하세요.</span> :
+        <button className="btn secondary" disabled={locked || loan?.account_grouped} onClick={() => edit('allocate', String(row.id))}>{row.needs_relink ? '재연결' : '배분 수정'}</button>}
     </li>;
   }
   return <section className="loans">
@@ -217,7 +222,7 @@ export function Loans({ gen }: { gen: number }) {
       <label>기준일<input type="date" value={date} disabled={locked} onChange={event => choose(event.target.value, loan?.id)} /></label>
       <label>계약 선택<select disabled={locked || !data} value={loan?.id ?? ''} onChange={event => choose(date, Number(event.target.value))}>
         <option value="">계약 선택</option>
-        {data?.loans.map(item => <option key={item.id} value={item.id}>{item.name} #{item.id}</option>)}
+        {data?.loans.map(item => <option key={item.id} value={item.id}>{item.name} #{item.id}{item.account_grouped && ' (이전 필요)'}</option>)}
       </select></label>
       <button className="btn primary" disabled={locked || !data} onClick={() => edit('contract')}>새 계약</button>
     </div>
@@ -230,6 +235,7 @@ export function Loans({ gen }: { gen: number }) {
     {loan && <>
       <article className="panel">
         <h2>{loan.name}</h2>
+        {loan.account_grouped && <p><strong>계정 그룹화됨</strong> 계약 수정에서 말단 부채 계정으로 이전한 뒤 분개를 다시 연결하세요.</p>}
         <p>적용 연이율 {loan.annual_rate === null ? '미등록' : loan.annual_rate + '%'}</p>
         <dl className="loan-metrics">{([
           ['기말 원금', loan.closing_principal], ['이자 비용', loan.interest], ['한도 잔여', loan.remaining_limit],
@@ -237,7 +243,7 @@ export function Loans({ gen }: { gen: number }) {
           ['정기 원금', loan.regular_principal], ['추가 원금', loan.extra_principal],
         ]).map(([title, value]) => <div key={title}><dt>{title}</dt> <dd>{value === null ? '한도 없음' : won(value)}</dd></div>)}</dl>
         <div className="loan-actions">{(Object.keys(actions) as Mode[]).map(mode =>
-          <button key={mode} className="btn secondary" disabled={locked} onClick={() => edit(mode, mode === 'contract' ? String(loan.id) : undefined)}>
+          <button key={mode} className="btn secondary" disabled={locked || (mode === 'allocate' && loan.account_grouped)} onClick={() => edit(mode, mode === 'contract' ? String(loan.id) : undefined)}>
             {actions[mode]}
           </button>)}</div>
       </article>

@@ -355,6 +355,45 @@ def test_opening_system_entry_is_not_an_additional_drawdown(client):
     change(client, receipt, "allocate", 409, **link(transaction, debt, 80, "drawdown"))
 
 
+@pytest.mark.parametrize("deleted", [False, True])
+def test_last_drawdown_relink_checks_every_date_and_rolls_back(client, deleted):
+    debt = test_api.make_account(client, "대출", "liability")
+    cash = test_api.make_account(client, "은행", "asset")
+    cost = test_api.make_account(client, "비용", "expense")
+    receipt = save(client, command(debt, opening_principal="0"))
+    draw = monthly.transfer(client, cash, debt, 20, "2026-01-01")
+    paid = monthly.transfer(client, debt, cash, 20, "2026-01-03")
+    receipt = change(client, receipt, "allocate", **link(draw, debt, 20, "drawdown"))
+    receipt = change(client, receipt, "allocate", **link(paid, debt, 20))
+    if deleted:
+        assert client.delete(f"/api/transactions/{draw['id']}").is_success
+        draw = monthly.transfer(client, cash, debt, 20, "2026-01-01")
+    else:
+        assert edit.put(client, draw, edit.body(draw, memo="정정")).is_success
+        draw = detail(client, draw["id"])
+    late = monthly.transfer(client, cash, debt, 20, "2026-01-05")
+    interest = monthly.transfer(client, cost, cash, 20)
+    before = report(client)
+    entry = before["loans"][0]["allocations"][0]
+    assert entry["needs_relink"]
+    request = dict(**receipt, request_id=str(uuid4()))
+    for invalid in [
+        link(draw, debt, 10, "drawdown"),
+        link(late, debt, 20, "drawdown"),
+        link(interest, cost, 20, "interest"),
+    ]:
+        request["change"] = dict(
+            action="allocate", allocation_id=entry["id"], **invalid
+        )
+        save(client, request, 409)
+        assert report(client) == before
+    request["change"] = dict(
+        action="allocate", allocation_id=entry["id"], **link(draw, debt, 20, "drawdown")
+    )
+    assert save(client, request)["version"] == receipt["version"] + 1
+    assert report(client, "2026-01-04")["loans"][0]["closing_principal"] == "0"
+
+
 def test_relink_multiple_stale_drawdowns_one_at_a_time(client):
     debt = test_api.make_account(client, "대출", "liability")
     cash = test_api.make_account(client, "은행", "asset")
@@ -370,8 +409,20 @@ def test_relink_multiple_stale_drawdowns_one_at_a_time(client):
         assert edit.put(client, draw, edit.body(draw, memo="정정")).is_success
     loan = report(client)["loans"][0]
     assert loan["closing_principal"] == "-20"
-    for row in loan["allocations"][:2]:
+    for index, row in enumerate(loan["allocations"][:2]):
         draw = detail(client, row["transaction_id"])
+        if index == 1:
+            partial = report(client)
+            assert partial["loans"][0]["closing_principal"] == "-10"
+            change(
+                client,
+                receipt,
+                "allocate",
+                409,
+                allocation_id=row["id"],
+                **link(draw, debt, 9, "drawdown"),
+            )
+            assert report(client) == partial
         receipt = change(
             client,
             receipt,
@@ -388,6 +439,62 @@ def test_relink_multiple_stale_drawdowns_one_at_a_time(client):
         allocation_id=row["id"],
         **link(draw, debt, 9, "drawdown"),
     )
+
+
+def test_grouped_debt_remains_visible_until_transfer_and_explicit_relink(client):
+    debt = test_api.make_account(client, "대출", "liability")
+    cash = test_api.make_account(client, "은행", "asset")
+    cost = test_api.make_account(client, "비용", "expense")
+    monthly.transfer(client, cash, debt, 80, "2026-01-01")
+    paid = monthly.transfer(client, debt, cash, 10)
+    interest = monthly.transfer(client, cost, cash, 2)
+    receipt = save(client, command(debt))
+    receipt = change(client, receipt, "allocate", **link(paid, debt, 10))
+    receipt = change(client, receipt, "allocate", **link(interest, cost, 2, "interest"))
+    child = test_api.make_child_account(client, "세부 대출", "liability", debt)
+    data = report(client)
+    parent = next(row for row in data["accounts"] if row["id"] == debt)
+    assert (
+        parent["grouped"]
+        and parent["contract_total"] == parent["ledger_balance"] == "70"
+    )
+    loan = data["loans"][0]
+    assert loan["account_grouped"] and loan["closing_principal"] == "70"
+    entry, fee = loan["allocations"]
+    assert not entry["needs_relink"]
+    change(client, receipt, "allocate", 409, **link(paid, debt, 1))
+    assert client.post(
+        f"/api/accounts/{debt}/reclassify-direct", params={"to": child}
+    ).is_success
+    data = report(client)
+    assert any(row["id"] == debt and row["grouped"] for row in data["accounts"])
+    loan = data["loans"][0]
+    assert loan["account_grouped"] and loan["allocations"][0]["needs_relink"]
+    assert not loan["allocations"][1]["needs_relink"]
+    save(client, dict(command(debt), **receipt), 409)
+    receipt = save(client, dict(command(child), **receipt))
+    moved = report(client)["loans"][0]
+    assert not moved["account_grouped"] and moved["account_id"] == child
+    assert all(
+        row["needs_relink"] and row["live_posting_id"] is None
+        for row in moved["allocations"]
+    )
+    assert [row["original_posting_id"] for row in moved["allocations"]] == [
+        entry["original_posting_id"],
+        fee["original_posting_id"],
+    ]
+    change(
+        client,
+        receipt,
+        "allocate",
+        allocation_id=entry["id"],
+        **link(detail(client, paid["id"]), child, 10),
+    )
+    data = report(client)
+    assert data["loans"][0]["closing_principal"] == "70"
+    account = next(row for row in data["accounts"] if row["id"] == child)
+    assert account["contract_total"] == account["ledger_balance"] == "70"
+    assert account["unallocated"] == "0"
 
 
 def test_principal_and_rate_cutoffs():

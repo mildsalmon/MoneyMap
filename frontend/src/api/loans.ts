@@ -1,7 +1,7 @@
 import { req } from './core';
 
 export const kinds = { drawdown: '인출', regular_principal: '정기 원금', extra_principal: '추가 원금', interest: '이자' };
-export type Account = { id: number; name: string; archived: boolean; ledger_balance: string; contract_total: string; unallocated: string };
+export type Account = { id: number; name: string; archived: boolean; grouped: boolean; ledger_balance: string; contract_total: string; unallocated: string };
 type Source = { transaction_id: number; transaction_version: string };
 export type Posting = Source & { posting_id: number; date: string; account_id: number; account: string; description: string; amount: string; type: string };
 export type Entry = Source & {
@@ -11,7 +11,7 @@ export type Entry = Source & {
 type Statement = { statement_date: string; statement_balance: string; principal: string | null; interest: string | null;
   memo: string; difference: string; closing_principal: string };
 export type Loan = Record<keyof typeof kinds, string> & {
-  id: number; name: string; account_id: number; version: number; opening_principal: string; credit_limit: string | null;
+  id: number; name: string; account_id: number; account_grouped: boolean; version: number; opening_principal: string; credit_limit: string | null;
   annual_rate: string | null; closing_principal: string; remaining_limit: string | null;
   rates: { effective_date: string; annual_rate: string }[]; statements: Statement[]; allocations: Entry[];
 };
@@ -26,7 +26,7 @@ const rate = (value: string) => text(value) && /^\d+(\.\d+)?$/.test(value);
 const source = (row: Source) => id(row?.transaction_id) && text(row.transaction_version);
 
 function validLoan(loan: Loan) {
-  return id(loan?.id) && id(loan.account_id) && id(loan.version) && text(loan.name) &&
+  return id(loan?.id) && id(loan.account_id) && typeof loan.account_grouped === 'boolean' && id(loan.version) && text(loan.name) &&
     [loan.opening_principal, loan.closing_principal, loan.drawdown, loan.regular_principal, loan.extra_principal, loan.interest].every(integer) &&
     optional(loan.credit_limit) && optional(loan.remaining_limit) && (loan.annual_rate === null || rate(loan.annual_rate)) &&
     Array.isArray(loan.rates) && loan.rates.every(row => day(row?.effective_date) && rate(row.annual_rate)) &&
@@ -41,7 +41,7 @@ function validLoan(loan: Loan) {
 export async function loadLoans(date: string, postings: boolean, signal: AbortSignal) {
   const data = await req<Report>(`/loans?as_of_date=${encodeURIComponent(date)}&include_postings=${postings}`, { signal });
   if (data?.as_of_date !== date || !Array.isArray(data.loans) || !data.loans.every(validLoan) ||
-    !Array.isArray(data.accounts) || !data.accounts.every(row => id(row?.id) && text(row.name) && typeof row.archived === 'boolean' &&
+    !Array.isArray(data.accounts) || !data.accounts.every(row => id(row?.id) && text(row.name) && typeof row.archived === 'boolean' && typeof row.grouped === 'boolean' &&
       [row.ledger_balance, row.contract_total, row.unallocated].every(integer)) ||
     !Array.isArray(data.postings) || !data.postings.every(row => source(row) && id(row.posting_id) && id(row.account_id) &&
       day(row.date) && text(row.description) && text(row.account) && ['expense', 'liability'].includes(row.type) && integer(row.amount))) {

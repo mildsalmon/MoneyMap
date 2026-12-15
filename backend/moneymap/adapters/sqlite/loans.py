@@ -15,15 +15,17 @@ from moneymap.domain.loan import (
 from .allocations import REPORTABLE
 from .common import _account_write
 
-LEAF = """a.currency='KRW' AND a.is_system=0 AND a.is_placeholder=0
- AND NOT EXISTS(SELECT 1 FROM accounts child WHERE child.parent_id=a.id)"""
-ELIGIBLE = f"""{REPORTABLE} AND {LEAF} AND typeof(p.amount)='integer'
- AND (a.type='liability' OR (a.type='expense' AND p.amount>0))"""
+USER_KRW = "a.currency='KRW' AND a.is_system=0"
+GROUPED = "(a.is_placeholder=1 OR EXISTS(SELECT 1 FROM accounts child WHERE child.parent_id=a.id))"
+CONTRACTS = f"""SELECT loan.*, {GROUPED} AS account_grouped
+ FROM loans loan JOIN accounts a ON a.id=loan.account_id"""
+ELIGIBLE = f"{REPORTABLE} AND {USER_KRW} AND typeof(p.amount)='integer'"
 POSTINGS = f"""
  SELECT p.id posting_id,t.id transaction_id,t.edit_version transaction_version,
         t.date,t.description,a.id account_id,a.name account,a.type,p.amount
  FROM postings p JOIN accounts a ON a.id=p.account_id JOIN transactions t ON t.id=p.txn_id
- WHERE {ELIGIBLE}
+ WHERE {ELIGIBLE} AND NOT {GROUPED}
+ AND (a.type='liability' OR (a.type='expense' AND p.amount>0))
 """
 
 
@@ -41,10 +43,13 @@ def entries(conn, loan_id):
         f"""
         SELECT entry.*,t.description,t.id IS NULL AS needs_relink
         FROM loan_allocations entry
+        JOIN loans loan ON loan.id=entry.loan_id
         LEFT JOIN postings p ON p.id=entry.live_posting_id AND p.amount=entry.posting_amount
         LEFT JOIN accounts a ON a.id=p.account_id
         LEFT JOIN transactions t ON t.id=p.txn_id AND t.id=entry.transaction_id
         AND t.edit_version=entry.transaction_version AND {ELIGIBLE}
+        AND ((entry.kind='interest' AND a.type='expense' AND p.amount>0 AND NOT {GROUPED})
+             OR (entry.kind<>'interest' AND a.id=loan.account_id AND a.type='liability'))
         WHERE entry.loan_id=? ORDER BY entry.posting_date,entry.id
     """,
         (loan_id,),
@@ -64,7 +69,7 @@ def loan_report(conn, as_of_date: str):
     """Use the caller's read snapshot, including when reused by simulations."""
     loans = []
     totals = Counter()
-    for loan in conn.execute("SELECT * FROM loans ORDER BY id"):
+    for loan in conn.execute(CONTRACTS + " ORDER BY loan.id"):
         key = (loan["id"],)
         rates = [
             dict(row)
@@ -88,6 +93,7 @@ def loan_report(conn, as_of_date: str):
         loans.append(
             dict(
                 dict(loan),
+                account_grouped=bool(loan["account_grouped"]),
                 opening_principal=str(opening),
                 credit_limit=str(limit) if limit else None,
                 rates=rates,
@@ -97,10 +103,11 @@ def loan_report(conn, as_of_date: str):
         )
     accounts = []
     for row in conn.execute(
-        f"""SELECT a.id,a.name,a.archived,coalesce((
+        f"""SELECT a.id,a.name,a.archived,{GROUPED} AS grouped,coalesce((
         SELECT balance FROM account_balance_history WHERE account_id=a.id AND currency='KRW' AND date<=?
         ORDER BY date DESC,txn_id DESC LIMIT 1),0) AS balance
-        FROM accounts a WHERE a.type='liability' AND {LEAF} ORDER BY a.id""",
+        FROM accounts a WHERE a.type='liability' AND {USER_KRW}
+        AND (NOT {GROUPED} OR a.id IN (SELECT account_id FROM loans)) ORDER BY a.id""",
         (as_of_date,),
     ):
         balance = -int(row["balance"])
@@ -110,6 +117,7 @@ def loan_report(conn, as_of_date: str):
                 id=row["id"],
                 name=row["name"],
                 archived=bool(row["archived"]),
+                grouped=bool(row["grouped"]),
                 ledger_balance=str(balance),
                 contract_total=str(total),
                 unallocated=str(balance - total),
@@ -119,7 +127,11 @@ def loan_report(conn, as_of_date: str):
 
 
 def _allocate(conn, loan_id, change):
-    loan = conn.execute("SELECT * FROM loans WHERE id=?", (loan_id,)).fetchone()
+    loan = conn.execute(CONTRACTS + " WHERE loan.id=?", (loan_id,)).fetchone()
+    if loan["account_grouped"]:
+        raise DomainConflictError(
+            "계약을 말단 부채 계정으로 이전한 뒤 분개를 연결하세요"
+        )
     source = conn.execute(
         POSTINGS + " AND p.id=? AND t.id=? AND t.edit_version=?",
         (change.posting_id, change.transaction_id, change.transaction_version),
@@ -171,12 +183,15 @@ def _allocate(conn, loan_id, change):
     )
     verify_principal = change.kind in ("regular_principal", "extra_principal")
     if change.allocation_id is not None:
-        verify_principal = verify_principal or any(
-            row["id"] == change.allocation_id
-            and row["kind"] == "drawdown"
-            and not row["needs_relink"]
+        drawdowns = {
+            row["id"]: row["needs_relink"]
             for row in entries(conn, loan_id)
-        )
+            if row["kind"] == "drawdown"
+        }
+        if change.allocation_id in drawdowns:
+            restoring = drawdowns.pop(change.allocation_id)
+            if not restoring or not any(drawdowns.values()):
+                verify_principal = True
         if not conn.execute(
             """UPDATE loan_allocations SET kind=?,transaction_id=?,live_posting_id=?,
             transaction_version=?,posting_amount=?,posting_date=?,allocated_amount=?,statement_date=?
@@ -197,7 +212,7 @@ def _allocate(conn, loan_id, change):
 def _apply(conn, loan_id, change):
     if isinstance(change, Contract):
         if not conn.execute(
-            f"""SELECT 1 FROM accounts a WHERE a.id=? AND a.type='liability' AND {LEAF}
+            f"""SELECT 1 FROM accounts a WHERE a.id=? AND a.type='liability' AND {USER_KRW} AND NOT {GROUPED}
             AND (a.archived=0 OR EXISTS(SELECT 1 FROM loans WHERE id=? AND account_id=a.id))""",
             (change.account_id, loan_id),
         ).fetchone():
@@ -213,13 +228,18 @@ def _apply(conn, loan_id, change):
                 "INSERT INTO loans(account_id,name,opening_principal,credit_limit,version) VALUES(?,?,?,?,1)",
                 values,
             ).lastrowid
-        old = conn.execute("SELECT * FROM loans WHERE id=?", (loan_id,)).fetchone()
+        old = conn.execute(CONTRACTS + " WHERE loan.id=?", (loan_id,)).fetchone()
         rows = entries(conn, loan_id)
         if old["account_id"] != change.account_id and rows:
-            raise DomainConflictError(
-                "분개를 연결한 계약은 부채 계정을 바꿀 수 없습니다"
+            if not old["account_grouped"]:
+                raise DomainConflictError(
+                    "분개를 연결한 계약은 부채 계정을 바꿀 수 없습니다"
+                )
+            conn.execute(
+                "UPDATE loan_allocations SET live_posting_id=NULL WHERE loan_id=?",
+                (loan_id,),
             )
-        if change.opening_principal < old["opening_principal"]:
+        elif change.opening_principal < old["opening_principal"]:
             check_principal(change.opening_principal, rows)
         conn.execute(
             "UPDATE loans SET account_id=?,name=?,opening_principal=?,credit_limit=? WHERE id=?",

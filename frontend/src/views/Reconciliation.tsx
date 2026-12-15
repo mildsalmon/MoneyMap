@@ -123,7 +123,12 @@ export function Reconciliation({ refresh, gen }: { refresh: () => void; gen: num
     <Link to="/accounts">계정 · 개시잔액</Link>
     <h1>잔액 대사</h1>
     <Link to={`/accounts/reconciliation/loans?date=${date}&account=${accountId}`}>대출 계약</Link>
-    {liability && currency === 'KRW' && debt && loans.data?.loans.some(loan => loan.account_id === debt.id) &&
+    {loans.data?.accounts.filter(account => account.grouped).map(account => <div key={account.id} className="loan-transfer">
+      <AccountDebt account={account} />
+      {loans.data?.loans.filter(loan => loan.account_id === account.id).map(loan =>
+        <Link key={loan.id} to={`/accounts/reconciliation/loans?date=${date}&id=${loan.id}`}>{loan.name} #{loan.id} 계약 이전</Link>)}
+    </div>)}
+    {liability && currency === 'KRW' && debt && !debt.grouped && loans.data?.loans.some(loan => loan.account_id === debt.id) &&
       <AccountDebt account={debt} />}
     {liability && loans.error && <p>계약 요약을 불러오지 못했습니다. <button onClick={loans.reload}>다시 조회</button></p>}
     {accounts.data?.[0]?.history_known === false && <p>이력 미상 · 마감일이 이력 수집 전이라 현재 기장 가능한 계정을 표시합니다.</p>}
