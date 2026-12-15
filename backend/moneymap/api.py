@@ -17,7 +17,22 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from moneymap.adapters.sqlite import connect, init_db
 from moneymap.adapters.sqlite.backup import run_daily_backup
 from moneymap.http_errors import install_error_handlers
-from moneymap.routers import allocations, commitments, salaries, fx, living_categories, accounts, reporting, rules, scenarios, status, transactions, installments, reconciliation
+from moneymap.routers import (
+    allocations,
+    commitments,
+    salaries,
+    fx,
+    living_categories,
+    accounts,
+    reporting,
+    rules,
+    scenarios,
+    status,
+    transactions,
+    installments,
+    reconciliation,
+    loans,
+)
 
 DEFAULT_DB = os.environ.get("MONEYMAP_DB", "moneymap.db")
 DEFAULT_CORS_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
@@ -35,9 +50,22 @@ class TransactionBodyLimitMiddleware:
         if not (
             scope["type"] == "http"
             and (
-                (scope.get("method") == "POST" and scope.get("path", "").rstrip("/") == "/api/transactions")
-                or (scope.get("method") == "PUT" and re.fullmatch(r"/api/transactions/[^/]+/?", scope.get("path", "")))
-                or (scope.get("method") == "POST" and re.fullmatch(r"/api/transactions/[^/]+/edit-result/?", scope.get("path", "")))
+                (
+                    scope.get("method") == "POST"
+                    and scope.get("path", "").rstrip("/") == "/api/transactions"
+                )
+                or (
+                    scope.get("method") == "PUT"
+                    and re.fullmatch(
+                        r"/api/transactions/[^/]+/?", scope.get("path", "")
+                    )
+                )
+                or (
+                    scope.get("method") == "POST"
+                    and re.fullmatch(
+                        r"/api/transactions/[^/]+/edit-result/?", scope.get("path", "")
+                    )
+                )
             )
         ):
             await self.app(scope, receive, send)
@@ -141,7 +169,22 @@ def create_app(db_path: str = DEFAULT_DB) -> FastAPI:
         expose_headers=["ETag"],
     )
     install_error_handlers(app)
-    for feature in (status, accounts, transactions, rules, scenarios, reporting, installments, reconciliation, living_categories, fx, salaries, commitments, allocations):
+    for feature in (
+        status,
+        accounts,
+        transactions,
+        rules,
+        scenarios,
+        reporting,
+        installments,
+        reconciliation,
+        living_categories,
+        fx,
+        salaries,
+        commitments,
+        allocations,
+        loans,
+    ):
         app.include_router(feature.router)
     return app
 
