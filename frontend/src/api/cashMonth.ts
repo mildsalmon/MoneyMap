@@ -20,6 +20,7 @@ type Report = {
   baseline: Summary | null;
   scenario: Summary | null;
   days: Day[];
+  scheduled: Notice[];
   overdue_unsettled: Notice[];
   unscheduled_settlement: Notice[];
   unassigned: Notice[];
@@ -49,7 +50,7 @@ function validReport(data: Report, query: URLSearchParams, sid: number) {
       (row.date === data.as_of_date ? integer(row.today_unsettled) : row.today_unsettled === null)) &&
     [data.baseline, data.scenario].every(summary => summary && integer(summary.closing_balance) && integer(summary.maximum_shortage) &&
       (summary.first_shortage_date === null || data.days.some(row => row.date === summary.first_shortage_date))) &&
-    [data.overdue_unsettled, data.unscheduled_settlement, data.unassigned].every(list => Array.isArray(list) &&
+    [data.scheduled, data.overdue_unsettled, data.unscheduled_settlement, data.unassigned].every(list => Array.isArray(list) &&
       list.every(row => validId(row?.id) && typeof row.title === "string" && integer(row.amount) &&
         day(row.due_date) && (row.settlement_date === null || day(row.settlement_date))));
 }

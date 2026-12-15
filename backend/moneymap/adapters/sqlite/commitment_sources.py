@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 from datetime import date
 from itertools import groupby, zip_longest
 
-from moneymap.domain.commitment import TITLE_LIMIT
+from moneymap.domain.commitment import TITLE_LIMIT, SourceSelection
 from moneymap.domain.errors import DomainConflictError, DomainValidationError
 from moneymap.domain.scenario import ACTUAL_SCENARIO_ID
 
@@ -58,7 +58,65 @@ def _materialized_outflows(conn, start, end):
         yield occurrence, rows[0]["description"], total, destination, bank, cards
 
 
-def candidates(conn, month, *, as_of=None, consumed_plans=None, planned_ids=None):
+def _option(key, kind, source, day, title, amount, debit, credit, cards=None):
+    return dict(
+        key=key,
+        kind=kind,
+        source_id=str(source),
+        due_date=day,
+        title=title.strip()[:TITLE_LIMIT].rstrip() or f"일정 #{source}",
+        amount=str(amount),
+        account_id=credit,
+        to_account_id=debit,
+        split_cards=[
+            (card, str(share)) for card, share in sorted((cards or {}).items())
+        ],
+    )
+
+
+def _token(policy, options):
+    return hashlib.sha256(
+        json.dumps([policy, options], sort_keys=True).encode()
+    ).hexdigest()
+
+
+def verified_planned_amount(source, postings):
+    """Replay a standalone candidate against the original selection receipt, not the edited schedule."""
+    if not source["request_id"] or source["planned_date"] != source["occurrence_date"]:
+        return None
+    key = source["occurrence_key"]
+    day = source["planned_date"]
+    for account, value in postings:
+        if value >= 0 or account != source["account_id"]:
+            continue
+        option = _option(
+            key,
+            "planned",
+            source["planned_id"],
+            day,
+            source["planned_title"],
+            -value,
+            source["to_account_id"],
+            account,
+        )
+        command = SourceSelection(
+            request_id=source["request_id"],
+            version=0,
+            month=day[:7],
+            source_key=key,
+            token=_token("match", [option]),
+        )
+        if (
+            hashlib.sha256(command.model_dump_json().encode()).hexdigest()
+            == source["payload_hash"]
+        ):
+            return -value
+    return None
+
+
+def candidates(
+    conn, month, *, as_of=None, consumed_plans=None, planned_ids=None, ancestors=()
+):
     year, number = map(int, month.split("-"))
     if not year:
         raise DomainValidationError("조회 연도를 확인하세요")
@@ -127,17 +185,7 @@ def candidates(conn, month, *, as_of=None, consumed_plans=None, planned_ids=None
             if debit is not None:
                 unpaired[day, credit, debit][amount] += 1
         buckets[day, credit, debit, match_amount or amount, policy][kind].append(
-            dict(
-                key=key,
-                kind=kind,
-                source_id=str(source),
-                due_date=day,
-                title=title.strip()[:TITLE_LIMIT].rstrip() or f"일정 #{source}",
-                amount=str(amount),
-                account_id=credit,
-                to_account_id=debit,
-                split_cards=[(card, str(share)) for card, share in sorted((cards or {}).items())],
-            )
+            _option(key, kind, source, day, title, amount, debit, credit, cards)
         )
 
     accounts = {r[0] for r in conn.execute(OUTFLOW_ACCOUNTS, {"retained_id": None})}
@@ -243,19 +291,29 @@ def candidates(conn, month, *, as_of=None, consumed_plans=None, planned_ids=None
 
     # Only explicit scenario plans. Generated rule transactions and actual installment
     # purchases/payments are already represented by their source, never a second plan.
-    for row in conn.execute(
+    planned_rows = conn.execute(
         f"""
-        SELECT t.id,s.name,t.description,t.date,row_number() OVER (PARTITION BY t.id ORDER BY p.id) leg,p.account_id,p.amount,
+        SELECT t.id,t.scenario_id,s.name,t.description,t.date,row_number() OVER (PARTITION BY t.id ORDER BY p.id) leg,p.account_id,p.amount,
                (SELECT CASE WHEN count(*)=1 THEN min(account_id) END FROM postings
                 WHERE txn_id=t.id AND amount>0) debit
         FROM transactions t JOIN scenarios s ON s.id=t.scenario_id JOIN postings p ON p.txn_id=t.id
-        WHERE t.scenario_id<>? AND s.status='active' AND t.posted=1 AND t.source_rule_id IS NULL
+        WHERE t.scenario_id<>? AND (s.status='active' OR ?) AND t.posted=1 AND t.source_rule_id IS NULL
           AND t.date>s.fork_date AND t.date BETWEEN ? AND ? AND {KRW_TRANSACTION} AND p.amount<0
         ORDER BY t.id,p.id""",
-        (ACTUAL_SCENARIO_ID, start.isoformat(), end.isoformat()),
-    ):
-        if planned_ids is not None and row["id"] not in planned_ids:
-            continue
+        (
+            ACTUAL_SCENARIO_ID,
+            planned_ids is not None,
+            start.isoformat(),
+            end.isoformat(),
+        ),
+    )
+    if planned_ids is not None:
+        ranks = {sid: index for index, sid in enumerate(ancestors)}
+        planned_rows = sorted(
+            (row for row in planned_rows if row["id"] in planned_ids),
+            key=lambda row: ranks.get(row["scenario_id"], len(ranks)),
+        )
+    for row in planned_rows:
         if consumed_plans is not None:
             key = f"planned/{row['id']}"
             if key in consumed_plans or f"{key}/{row['leg']}" in consumed_plans:
@@ -277,7 +335,7 @@ def candidates(conn, month, *, as_of=None, consumed_plans=None, planned_ids=None
         # One occurrence of each kind at most. Equal independent purchases survive.
         for group in zip_longest(*kinds.values()):
             options = [item for item in group if item]
-            token = hashlib.sha256(json.dumps([policy, options], sort_keys=True).encode()).hexdigest()
+            token = _token(policy, options)
             result.append(
                 dict(
                     options=options,

@@ -188,6 +188,64 @@ def test_interest_refund_before_and_after_confirmation(client, prior):
     assert read(client, [bank])["baseline"]["closing_balance"] == "-10100"
 
 
+def link_cash(client, receipt, txn, amount, stage="settlement"):
+    (posting,) = report(client, transaction_id=txn)["postings"]
+    return save(
+        client,
+        dict(
+            **receipt,
+            request_id=str(uuid4()),
+            stage=stage,
+            transaction_id=txn,
+            transaction_version=posting["transaction_version"],
+            posting_id=posting["posting_id"],
+            allocated_amount=str(amount),
+        ),
+    )
+
+
+def cash_events(client, sid, ids, day=2):
+    with closing(connect(client.app.state.db_path)) as conn:
+        conn.execute("PRAGMA query_only=ON")
+        conn.execute("BEGIN")
+        events, _ = cash_month_events(
+            conn, sid, AS_OF.replace(day=day), date(2026, 2, 28), ids
+        )
+        assert conn.total_changes == 0
+        return events
+
+
+def test_payment_transfer_does_not_settle_cash_twice(client):
+    accounts = setup(client)
+    bank, other = accounts["cash"], account(client, "결제통장", "asset")
+    transaction(client, bank, account(client, "수입", "income"), 25, date="2026-01-31")
+    receipt = save(client, schedule(account_id=other, settlement_date="2026-02-15"))
+    payment = transaction(client, other, bank, 10, date="2026-02-02")
+    receipt = link_cash(client, receipt, payment, 10, "payment")
+    assert report(client, month="2026-02")["cash"] == {"2026-02-15": "30"}
+    settlement = transaction(client, accounts["expense"], other, 10, date="2026-02-03")
+    link_cash(client, receipt, settlement, 10)
+    assert report(client, month="2026-02")["cash"] == {"2026-02-15": "20"}
+    for day, close, remaining in [(2, "25", -30), (3, "15", -20)]:
+        result = read(client, [bank, other], as_of_date=f"2026-02-0{day}")
+        assert result["days"][day - 1]["actual_close"] == close
+        assert result["days"][14]["confirmed"] == str(remaining)
+        assert (
+            result["baseline"]
+            == result["scenario"]
+            == dict(
+                closing_balance="-5",
+                first_shortage_date="2026-02-15",
+                maximum_shortage="5",
+            )
+        )
+        assert cash_events(client, 1, [bank, other], day) == [
+            CashEvent(
+                date(2026, 2, 15), f"commitment/{receipt['id']}", confirmed=remaining
+            )
+        ]
+
+
 def test_card_use_is_not_a_cash_settlement(client):
     accounts = setup(client)
     bank = accounts["cash"]
@@ -402,6 +460,81 @@ def add_plan(client, sid, *legs):
     )
 
 
+def branch(client, parent, name="자식", day="2026-02-01"):
+    response = client.post(
+        "/api/scenarios", json=dict(name=name, fork_date=day, base_scenario_id=parent)
+    )
+    assert response.is_success, response.text
+    return response.json()["scenario"]["id"]
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+def test_duplicate_matching_respects_lineage_before_creation_order(client, reverse):
+    accounts = setup(client)
+    bank, other = accounts["cash"], account(client, "저축", "asset")
+    transaction(client, bank, account(client, "수입", "income"), 45, date="2026-01-31")
+    card_rule(client, dict(cash=bank, card=other), 30, start_date="2026-02-10")
+    parent = create(client, "부모")["id"]
+    child = branch(client, parent)
+    grandchild = branch(client, child, "손자", "2026-02-02")
+    lineage = [parent, child, grandchild]
+    for sid in reversed(lineage) if reverse else lineage:
+        add_plan(client, sid, (bank, -30), (other, 30))
+    original = report(client, month="2026-02")
+    for ids, expected in [
+        ([bank], ["15", "-15", "-45"]),
+        ([other], ["30", "60", "90"]),
+        ([bank, other], ["45"] * 3),
+    ]:
+        previous = None
+        for sid, balance in zip(lineage, expected, strict=True):
+            result = read(client, ids, sid)
+            assert result["scenario"]["closing_balance"] == balance
+            assert len(result["warnings"]) == 1 and "부모" in result["warnings"][0]
+            march = read(client, ids, sid, month="2026-03")
+            assert march["scenario_opening_balance"] == balance
+            if previous:
+                assert result["baseline"] == previous
+                assert march["opening_balance"] == previous["closing_balance"]
+            previous = result["scenario"]
+    assert report(client, month="2026-02") == original
+
+
+def test_archived_parent_stays_in_projection_but_not_public_candidates(client):
+    accounts = setup(client)
+    bank = accounts["cash"]
+    transaction(client, bank, account(client, "수입", "income"), 45, date="2026-01-31")
+    card_rule(client, accounts, start_date="2026-02-10")
+    unrelated = create(client, "무관")["id"]
+    parent = create(client, "부모")["id"]
+    child = branch(client, parent)
+    sibling = branch(client, parent, "형제")
+    for sid in [unrelated, sibling, parent]:
+        add_plan(client, sid, (bank, -30), (accounts["card"], 30))
+    assert client.post(
+        f"/api/scenarios/{unrelated}/archive", json={"version": 2}
+    ).is_success
+    for action, version in [(None, 2), ("archive", 2), ("restore", 3)]:
+        if action:
+            assert client.post(
+                f"/api/scenarios/{parent}/{action}", json={"version": version}
+            ).is_success
+        plans = [
+            option["title"]
+            for group in report(client, month="2026-02")["candidates"]
+            for option in group["options"]
+            if option["kind"] == "planned"
+        ]
+        assert plans == (
+            ["형제 · 예정"] if action == "archive" else ["형제 · 예정", "부모 · 예정"]
+        )
+        result = read(client, [bank], child)
+        assert result["scenario"] == result["baseline"]
+        assert result["baseline"]["closing_balance"] == "15"
+        assert len(result["warnings"]) == 1 and "부모" in result["warnings"][0]
+        assert [event.forecast for event in cash_events(client, child, [bank])] == [-30]
+
+
 def test_sibling_never_claims_another_scenarios_duplicate(client):
     accounts = setup(client)
     bank = accounts["cash"]
@@ -566,6 +699,60 @@ def test_changed_planned_alias_keeps_independent_confirmation(client, kind):
         assert event.source_key == f"commitment/{receipt['id']}"
         assert len(event.aliases) == 1 and event.aliases[0].startswith(kind + "/")
         assert conn.total_changes == 0
+
+
+@pytest.mark.parametrize(
+    "reorder,ambiguous", [(False, False), (True, False), (True, True)]
+)
+def test_changed_alias_account_holds_only_possible_replacements(
+    client, reorder, ambiguous
+):
+    accounts = setup(client)
+    bank = accounts["cash"]
+    other, changed, equal = [
+        account(client, name, "asset") for name in ("독립", "변경", "동액")
+    ]
+    sid = create(client)["id"]
+    card_rule(client, accounts, start_date="2026-02-10")
+    legs = [(bank, -30), (other, -4)]
+    if ambiguous:
+        legs.append((equal, -30))
+    path, change = add_plan(
+        client, sid, *legs, (accounts["card"], 64 if ambiguous else 34)
+    )
+    receipt = freeze(client, bank, "recurring_rule", day="2026-02-15")
+    change["postings"][0]["account_id"] = changed
+    if reorder:
+        change["postings"].reverse()
+    assert client.put(path, json=change).is_success
+    original = (
+        report(client, month="2026-02"),
+        client.get(path.rsplit("/", 1)[0]).json(),
+    )
+    selected = [bank, other, changed, equal]
+    result = read(client, selected, sid)
+    assert result["baseline"]["closing_balance"] == "-30"
+    assert result["scenario"]["closing_balance"] == "-34"
+    assert result == read(client, selected, sid)
+    independent = read(client, [other], sid)
+    assert (
+        independent["scenario"]["closing_balance"] == "-4"
+        and not independent["warnings"]
+    )
+    for candidate in [changed, equal] if ambiguous else [changed]:
+        held = read(client, [candidate], sid)
+        assert held["scenario"]["closing_balance"] == "0"
+        assert any("출금 계정" in message for message in held["warnings"])
+    plan, confirmed = cash_events(client, sid, selected)
+    assert plan.assumptions == -4 and confirmed.confirmed == -30
+    assert confirmed.source_key == f"commitment/{receipt['id']}"
+    assert len(confirmed.aliases) == 1 and confirmed.aliases[0].startswith(
+        "recurring_rule/"
+    )
+    assert original == (
+        report(client, month="2026-02"),
+        client.get(path.rsplit("/", 1)[0]).json(),
+    )
 
 
 def test_changed_alias_holds_only_its_own_funding_leg(client):
@@ -787,6 +974,81 @@ def test_confirmed_plan_identified_by_funding_account_after_reordering(client):
     postings[1]["amount"], postings[2]["amount"] = -8, 12
     assert client.put(f"{path}/{txn}", json=body | dict(scenario_version=3)).is_success
     assert read(client, [bank], sid)["warnings"]
+
+
+def test_confirmed_amount_edit_keeps_original_plan_identity(client):
+    accounts = setup(client)
+    bank = accounts["cash"]
+    sid = create(client)["id"]
+    path, _ = add_plan(client, sid, (bank, -30), (accounts["expense"], 30))
+    receipt = freeze(client, bank, "planned", day="2026-02-15")
+    receipt = save(
+        client,
+        schedule(
+            **receipt,
+            account_id=bank,
+            amount="31",
+            due_date="2026-02-10",
+            settlement_date="2026-02-15",
+        ),
+    )
+
+    def snapshot():
+        return (
+            report(client, month="2026-02"),
+            client.get(path.rsplit("/", 1)[0]).json(),
+            client.get("/api/transactions").json(),
+        )
+
+    for day, payment, remaining in [(2, 0, 31), (3, 10, 21), (4, 21, 0)]:
+        if payment:
+            txn = transaction(
+                client, accounts["expense"], bank, payment, date=f"2026-02-0{day}"
+            )
+            receipt = link_cash(client, receipt, txn, payment)
+        before = snapshot()
+        assert before[0]["cash"] == (
+            {"2026-02-15": str(remaining)} if remaining else {}
+        )
+        result = read(client, [bank], sid, as_of_date=f"2026-02-0{day}")
+        assert result["days"][14]["confirmed"] == str(-remaining)
+        assert not result["warnings"]
+        assert result["baseline"] == result["scenario"]
+        assert result["scenario"]["closing_balance"] == "-31"
+        assert result == read(client, [bank], sid, as_of_date=f"2026-02-0{day}")
+        events = cash_events(client, sid, [bank], day)
+        assert [event.confirmed for event in events] == (
+            [-remaining] if remaining else []
+        )
+        if remaining:
+            assert events[0].aliases == (f"planned/{path.split('/')[-1]}/1",)
+        assert snapshot() == before
+    assert cash_events(client, sid, [bank], 2)[0].confirmed == -31
+
+
+@pytest.mark.parametrize("changed", [31, 32])
+def test_original_plan_edit_cannot_masquerade_as_confirmed_amount(client, changed):
+    accounts = setup(client)
+    bank = accounts["cash"]
+    sid = create(client)["id"]
+    path, change = add_plan(client, sid, (bank, -30), (accounts["expense"], 30))
+    receipt = freeze(client, bank, "planned", day="2026-02-15")
+    save(
+        client,
+        schedule(
+            **receipt,
+            account_id=bank,
+            amount="31",
+            due_date="2026-02-10",
+            settlement_date="2026-02-15",
+        ),
+    )
+    change["postings"][0]["amount"], change["postings"][1]["amount"] = -changed, changed
+    assert client.put(path, json=change).is_success
+    result = read(client, [bank], sid)
+    assert result["scenario"]["closing_balance"] == "0"
+    assert any("원본" in warning for warning in result["warnings"])
+    assert not cash_events(client, sid, [bank])
 
 
 def test_settlement_clock_and_exact_amounts(client):

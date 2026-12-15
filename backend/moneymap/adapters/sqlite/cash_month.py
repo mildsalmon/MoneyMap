@@ -16,7 +16,7 @@ from moneymap.domain.errors import DomainValidationError
 from moneymap.domain.projection import expand_events
 
 from .allocations import matches_destination, occurrence_postings, owners, targets
-from .commitment_sources import candidates
+from .commitment_sources import candidates, verified_planned_amount
 from .krw_reporting import KRW_TRANSACTION
 from .projection import ProjectionInputReader
 from .reporting import SqliteLedgerQueries
@@ -82,14 +82,13 @@ def _automatic_payments(conn, as_of, sources):
     return generated, review
 
 
-def _unsettled(conn, as_of, sources):
-    generated, review = _automatic_payments(conn, as_of, sources)
+def _unsettled(conn, as_of, generated, review):
     explicit = Counter()
     for key, txn, account, amount in conn.execute(
         """SELECT l.commitment_id,t.id,p.account_id,l.allocated_amount FROM commitment_allocations l
         JOIN postings p ON p.id=l.live_posting_id AND p.txn_id=l.transaction_id
         JOIN accounts a ON a.id=p.account_id JOIN transactions t ON t.id=p.txn_id
-        WHERE t.edit_version=l.transaction_version AND t.posted=1 AND t.scenario_id=1
+        WHERE l.stage='settlement' AND t.edit_version=l.transaction_version AND t.posted=1 AND t.scenario_id=1
         AND t.date<=? AND a.type='asset' AND p.amount<0""",
         (as_of,),
     ):
@@ -167,6 +166,7 @@ def cash_month_report(
             days=[],
             baseline=None,
             scenario=None,
+            scheduled=[],
             overdue_unsettled=[],
             unscheduled_settlement=[],
             unassigned=[],
@@ -184,13 +184,17 @@ def cash_month_report(
 def _sources(conn, selected):
     sources = CashSources()
     planned, postings = defaultdict(list), defaultdict(list)
-    for row in conn.execute("""SELECT s.*,c.account_id,c.amount,c.title,c.source_kind FROM commitment_sources s
-        JOIN commitments c ON c.id=s.commitment_id ORDER BY s.occurrence_key"""):
+    for row in conn.execute("""SELECT s.*,c.account_id,c.amount identity_amount,c.title,c.source_kind,c.occurrence_date,
+        t.date planned_date, branch.name || ' · ' || t.description planned_title, r.request_id, r.payload_hash
+        FROM commitment_sources s JOIN commitments c ON c.id=s.commitment_id
+        LEFT JOIN transactions t ON t.id=s.planned_id LEFT JOIN scenarios branch ON branch.id=t.scenario_id
+        LEFT JOIN commitment_requests r ON r.commitment_id=c.id AND r.result_version=1
+        ORDER BY s.occurrence_key"""):
         key = row["commitment_id"]
         sources.aliases.setdefault(key, [])
         sources.destinations[key] = row["to_account_id"]
         if row["planned_id"] is not None:
-            planned[row["planned_id"]].append(row)
+            planned[row["planned_id"]].append(dict(row))
         else:
             sources.aliases[key].append(row["occurrence_key"])
             sources.consumed.add(row["occurrence_key"])
@@ -204,11 +208,19 @@ def _sources(conn, selected):
         WHERE txn_id IN (SELECT planned_id FROM commitment_sources WHERE planned_id IS NOT NULL) ORDER BY id"""):
         postings[txn].append((account, amount))
     for txn, rows in planned.items():
+        for source in rows:
+            if (
+                source["source_kind"] == "planned"
+                and not sources.aliases[source["commitment_id"]]
+            ):
+                source["identity_amount"] = verified_planned_amount(
+                    source, postings[txn]
+                )
         bind_planned_legs(txn, postings[txn], rows, sources, selected)
     return sources
 
 
-def _hold_duplicates(conn, events, selected, sources, as_of):
+def _hold_duplicates(conn, events, selected, sources, as_of, ancestors):
     planned = {event.id for event in events if event.kind == "planned_transaction"}
     sources.warnings.extend(
         message for txn, message in sources.alias_warnings.items() if txn in planned
@@ -226,6 +238,7 @@ def _hold_duplicates(conn, events, selected, sources, as_of):
             as_of=as_of,
             consumed_plans=sources.consumed,
             planned_ids=planned,
+            ancestors=ancestors,
         ):
             if group["status"] != "pending_duplicate":
                 continue
@@ -266,11 +279,15 @@ def cash_month_events(conn, scenario_id, as_of_date, through, selected):
         if rule.last_materialized and rule.last_materialized >= as_of_date:
             sources.consumed.add(f"recurring_rule/{rule.id}/{as_of_date}")
     events = expand_events(inputs, as_of_date, through) if as_of_date <= through else ()
-    _hold_duplicates(conn, events, selected, sources, as_of_date)
+    _hold_duplicates(
+        conn, events, selected, sources, as_of_date, dict(inputs.ancestor_versions)
+    )
+    as_of = as_of_date.isoformat()
+    generated, review = _automatic_payments(conn, as_of, sources)
     confirmed, warnings, bills = settlements(
-        _unsettled(conn, as_of_date.isoformat(), sources),
+        _unsettled(conn, as_of, generated, review),
         through.isoformat(),
-        as_of_date.isoformat(),
+        as_of,
         selected,
         sources,
     )

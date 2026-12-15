@@ -43,7 +43,7 @@ def bind_planned_legs(txn, postings, rows, sources, selected):
         legs = [
             index
             for index, pair in enumerate(credits, 1)
-            if index not in matched and pair == (funding, source["amount"])
+            if index not in matched and pair == (funding, source["identity_amount"])
         ]
         if not ambiguous and len(legs) == 1 and source["to_account_id"] == target:
             matched.add(legs[0])
@@ -60,17 +60,29 @@ def bind_planned_legs(txn, postings, rows, sources, selected):
         ):
             sources.held.add(key)
         affected = {funding, source["to_account_id"], target}
-        if target is not None and any(account == funding for account, _ in credits):
-            sources.consumed.update(
-                f"planned/{txn}/{leg}"
-                for leg, (account, _) in enumerate(credits, 1)
-                if account == funding
-            )
+        suspect = [
+            leg for leg, (account, _) in enumerate(credits, 1) if account == funding
+        ]
+        if (
+            not suspect
+            and key not in sources.held
+            and target == source["to_account_id"]
+            and source["planned_date"] == source["occurrence_date"]
+        ):
+            suspect = [
+                leg
+                for leg, (_, amount) in enumerate(credits, 1)
+                if amount == source["identity_amount"]
+            ]
+        if target is not None and suspect:
+            for leg in suspect:
+                sources.consumed.add(f"planned/{txn}/{leg}")
+                affected.add(credits[leg - 1][0])
         else:
             sources.consumed.add(f"planned/{txn}")
             affected.update(account for account, _ in postings)
         if not affected.isdisjoint(selected):
-            message = f"{source['title']}: 예정 거래의 분개 연결을 확인하세요. 해당 분개 반영을 보류했습니다."
+            message = f"{source['title']}: 예정 거래의 출금 계정과 원본 분개를 확인하세요. 구분할 수 없는 분개 반영을 보류했습니다."
             if key in sources.held:
                 sources.warnings.append(message)
             else:
@@ -137,6 +149,7 @@ def settlements(records, through, as_of, selected, sources):
     changes = []
     bills = Counter()
     warnings = dict(
+        scheduled=[],
         overdue_unsettled=[],
         unscheduled_settlement=[],
         unassigned=[],
@@ -195,6 +208,8 @@ def settlements(records, through, as_of, selected, sources):
             if source is None:
                 warnings["unassigned"].append(item)
             else:
+                if day[:7] == through[:7]:
+                    warnings["scheduled"].append(item)
                 aliases = tuple(sources.aliases.get(key, ()))
                 if any(alias.startswith("installment/") for alias in aliases):
                     bills[date.fromisoformat(day), source, target] += remaining
@@ -247,9 +262,9 @@ def cash_month(
     for number in range(1, monthrange(first.year, first.month)[1] + 1):
         day = first.replace(day=number)
         posted = actual.get(number, 0) if day <= as_of else 0
-        settlement = confirmed.get(number, 0) if day >= as_of else 0
-        expected = forecast.get(number, 0) if day >= as_of else 0
-        extra = assumptions.get(number, 0) if day >= as_of else 0
+        settlement = confirmed[number]
+        expected = forecast[number]
+        extra = assumptions[number]
         baseline += posted
         actual_close = str(baseline) if day <= as_of else None
         baseline += settlement + expected

@@ -148,6 +148,44 @@ test("당일 미결제·경고·중복 회차·큰 금액과 응답 복구", asy
   });
 });
 
+test("첫 부족일의 남은 일정에서 결제일이 같은 여러 마감월을 확인한다", async ({ page, request }, info) => {
+  await withLedger(page, info.outputPath("due.db"), "empty", async api => {
+    const { path, bank, savings, post, snapshot } = await sample(request, api);
+    const due = async (title: string, due_date: string, amount: string) =>
+      post("/commitments", { title, version: 0, request_id: randomUUID(), account_id: bank,
+        due_date, amount, settlement_date: "2026-02-28" });
+    const january = await due("전월마감확정", "2026-01-31", "8");
+    const state = () => Promise.all([snapshot(), ...["01", "02"].map(async month =>
+      (await request.get(`${api}/commitments?month=2026-${month}`)).json())]);
+    const writes: string[] = [];
+    page.on("request", request => {
+      if (["POST", "DELETE", "PUT", "PATCH"].includes(request.method())) writes.push(request.url());
+    });
+    for (const multiple of [false, true]) {
+      const february = multiple ? await due("당월마감확정", "2026-02-21", "3") : null;
+      const before = await state();
+      await page.goto(`${path}/cash-month?month=2026-02&as_of_date=2026-02-28&account_ids=${bank}&account_ids=${savings}`);
+      const last = page.locator("tbody tr").last();
+      for (const again of [false, true]) {
+        if (again) await page.reload();
+        await page.getByRole("button", { name: "기준안 첫 부족일 2026-02-28" }).click();
+        await expect(last.locator("td").nth(1)).toHaveText("₩6");
+        await expect(last.locator("td").nth(2)).toHaveText(multiple ? "−₩11" : "−₩8");
+        await expect(last.locator("td").last()).toHaveText(multiple ? "−₩5" : "−₩2");
+        await last.getByLabel("2026-02-28 남은 일정").click();
+        await expect(last.getByRole("link", { name: /전월마감확정.*₩8/ })).toBeVisible();
+        if (multiple) await expect(last.getByRole("link", { name: /당월마감확정.*₩3/ })).toBeVisible();
+        await touch(page);
+      }
+      await last.getByRole("link", { name: multiple ? /당월마감확정/ : /전월마감확정/ }).click();
+      await expect(page.getByLabel("조회 월")).toHaveValue(multiple ? "2026-02" : "2026-01");
+      await expect(page.locator(`[data-commitment="${(february ?? january).id}"]`)).toContainText(multiple ? "당월마감확정" : "전월마감확정");
+      expect(writes).toEqual([]);
+      expect(await state()).toEqual(before);
+    }
+  });
+});
+
 test("월초부터 월말까지 실제·예상 마감과 첫 부족일 이동", async ({ page, request }, info) => {
   await withLedger(page, info.outputPath("cash.db"), "empty", async api => {
     const { path, tag, snapshot } = await sample(request, api);

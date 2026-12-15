@@ -33,6 +33,17 @@ function Notices({ label, rows }: { label: string; rows: Notice[] }) {
   </section>;
 }
 
+function Remaining({ date, rows }: { date: string; rows: Notice[] }) {
+  const label = `${date} 남은 일정`;
+  if (!rows.length) return <Link aria-label={label} to={`/rules/commitments?month=${date.slice(0, 7)}`}>일정</Link>;
+  return <details>
+    <summary aria-label={label}>일정 {rows.length}건</summary>
+    {rows.map(row => <Link key={row.id} to={`/rules/commitments?month=${row.due_date.slice(0, 7)}`}>
+      {row.title} · {won(row.amount)} · 마감 {row.due_date}
+    </Link>)}
+  </details>;
+}
+
 export function CashMonth({ gen }: { gen: number }) {
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
@@ -90,7 +101,7 @@ export function CashMonth({ gen }: { gen: number }) {
               <tbody>{data.days.map(day => <tr key={day.date}>
                 <th scope="row">{day.date}
                   <div><Link id={`cash-${day.date}`} aria-label={`${day.date} 실제 거래`} to={`/transactions?start=${day.date}&end=${day.date}`}>거래</Link>
-                    <Link aria-label={`${day.date} 남은 일정`} to={`/rules/commitments?month=${month}`}>일정</Link></div>
+                    <Remaining date={day.date} rows={data.scheduled.filter(row => row.settlement_date === day.date)} /></div>
                 </th>
                 <td>{won(day.date <= asOf ? day.actual : null)}</td><td>{won(day.actual_close)}</td>
                 <td>{won(day.today_unsettled)}</td>
