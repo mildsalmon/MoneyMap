@@ -4,6 +4,7 @@ import { ArrowLeftRight, BarChart3, Workflow, CreditCard, FolderTree, GitBranch,
 import { api } from "./api";
 import { Dashboard } from "./views/Dashboard";
 import { MoneyFlow } from "./views/MoneyFlow";
+import { Allocations } from "./views/Allocations";
 import { Statistics } from "./views/Statistics";
 import { TxnInput } from "./views/TxnInput";
 import { TxnEdit } from "./views/TxnEdit";
@@ -45,7 +46,8 @@ export function App() {
   const onReconciliation = useMatch("/accounts/reconciliation/*") !== null;
   const onFlow = useMatch("/money-flow/*") !== null;
   const onHistory = useMatch("/transactions") !== null;
-  const onSalaries = useMatch("/transactions/salaries") !== null;
+  const salaryAlias = useMatch("/salaries");
+  const onSalaries = useMatch("/transactions/salaries") !== null || !!salaryAlias;
   const onRules = useMatch("/rules/*") !== null;
   const view = onRules ? "rules" : onFlow ? "flow" : onReconciliation ? "accounts" : location.pathname.startsWith("/scenarios") ? "scenarios" : onHistory || onSalaries || /^\/transactions\/\d+\/edit$/.test(location.pathname) ? "history" : (Object.keys(paths) as View[]).find(key => paths[key] === location.pathname);
   const setView = (next: View) => navigate(paths[next]);
@@ -66,7 +68,7 @@ export function App() {
     api.status().then(setStatus).catch(() => {});
   }, []);
 
-  const onStatistics = useMatch("/statistics") !== null;
+  const onStatistics = useMatch("/statistics/*") !== null;
   const readOnlyEntry = onRules || onHistory || onSalaries || onFlow || onStatistics || onReconciliation || view === "fx";
   const didMaterialize = useRef(false);
   useEffect(() => {
@@ -165,6 +167,8 @@ export function App() {
         <Routes>
           <Route path="/" element={<Dashboard {...viewProps} />} />
           <Route path="/money-flow" element={<MoneyFlow gen={gen} />} />
+          <Route path="/statistics/allocations" element={<Allocations gen={gen} />} />
+          <Route path="/salaries" element={<Salaries gen={gen} />} />
           <Route path="/statistics" element={<Statistics {...viewProps} />} />
           <Route path="/money-flow/history" element={<History {...viewProps} deletion={historyDeletion} readOnly />} />
           <Route path="/transactions/salaries" element={<Salaries gen={gen} />} />

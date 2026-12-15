@@ -1,0 +1,381 @@
+import { useRef, useState } from "react";
+import { Link, useBlocker, useSearchParams } from "react-router-dom";
+import { ApiError, req } from "../api/core";
+import { fmtWon, queryMonth, todayIso } from "../format";
+import { useQuery } from "./scenarios/useQuery";
+import { monthEnd } from "./categoryTrends";
+import { AccountHistoryLink } from "./AccountHistoryLink";
+import "./allocations.css";
+
+const labels = { spending: "소비", savings: "저축", investment: "투자", debt_principal: "원금 상환" };
+type Purpose = keyof typeof labels;
+type Amount = string | null;
+type Row = {
+  version: number;
+  target_ratio: Amount;
+  target_amount: Amount;
+  account_ids: number[];
+  commitment_ids: number[];
+  actual: string;
+  actual_ratio: Amount;
+  goal: Amount;
+  pending_planned: string;
+  remaining: Amount;
+  average: Amount;
+  confirmed_months: number;
+  duplicates: number[];
+  net: Record<number, string>;
+  account_averages: Record<number, Amount>;
+};
+type Report = {
+  salary: string;
+  non_salary_income: string;
+  income: string;
+  unallocated: string;
+  rows: Record<Purpose, Row>;
+  period: string[];
+  accounts: { id: number; name: string; type: string; archived: number }[];
+  plans: { id: number; title: string; amount: string; purposes: Purpose[]; status: string }[];
+};
+type Draft = {
+  month: string;
+  purpose: Purpose;
+  version: number;
+  goal?: { ratio: boolean; value: string };
+  accounts?: number[];
+  plans?: number[];
+};
+
+function won(value: Amount) {
+  if (value === null) return "—";
+  const [whole, fraction] = value.split(".");
+  return (whole === "-0" ? "−" : "") + fmtWon(BigInt(whole)) + (fraction ? "." + fraction : "");
+}
+
+function toggle(ids: number[], id: number) {
+  return ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id];
+}
+
+export function Allocations({ gen }: { gen: number }) {
+  const [params, setParams] = useSearchParams();
+  const month = queryMonth(params.get("month"), todayIso());
+  const [months, setMonths] = useState("3");
+  const [basis, setBasis] = useState("salary_only");
+  const [rounding, setRounding] = useState("half_up");
+  const [draft, setDraft] = useState<Draft>();
+  const [saving, setSaving] = useState(false);
+  useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      saving ||
+      (!!draft && currentLocation.pathname === nextLocation.pathname && currentLocation.search !== nextLocation.search),
+  );
+  const [message, setMessage] = useState("");
+  const retry = useRef({ body: "", id: "" });
+  const path = "/allocations?" + new URLSearchParams({ month, months, income_basis: basis, rounding });
+  const { data, error, reload } = useQuery(path + ":" + gen, (signal) => req<Report>(path, { signal }));
+  const start = month + "-01";
+  const end = monthEnd(month, todayIso());
+  const name = (id: number) => data?.accounts.find((a) => a.id === id)?.name ?? "계정 #" + id;
+  const unsettled = data?.plans.filter((p) => p.status !== "confirmed" && p.amount !== "0");
+
+  function editor(edit: Draft, row: Row) {
+    const goal = edit.goal ?? { ratio: row.target_ratio !== null, value: row.target_ratio ?? row.target_amount ?? "" };
+    const accounts = edit.accounts ?? row.account_ids;
+    const plans = edit.plans ?? row.commitment_ids;
+    const conflict = edit.version !== row.version;
+    async function save() {
+      const command = {
+        month: edit.month,
+        purpose: edit.purpose,
+        version: row.version,
+        account_ids: accounts,
+        commitment_ids: plans,
+        ...(goal.ratio ? { target_ratio: goal.value } : { target_amount: goal.value }),
+      };
+      const body = JSON.stringify(command);
+      if (retry.current.body !== body) retry.current = { body, id: crypto.randomUUID() };
+      setSaving(true);
+      setMessage("");
+      try {
+        const receipt = await req<{ id: number; version: number }>("/allocations", {
+          method: "POST",
+          body: JSON.stringify({ ...command, request_id: retry.current.id }),
+        });
+        if (!Number.isSafeInteger(receipt?.id) || receipt.id <= 0 || receipt.version !== row.version + 1)
+          throw new Error("저장 결과를 확인하지 못했습니다. 같은 내용으로 다시 시도하세요.");
+        retry.current.body = "";
+        setDraft(undefined);
+        setMessage("목표를 저장했습니다.");
+        reload();
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 409) reload();
+        setMessage(
+          e instanceof ApiError && e.status === 422
+            ? "금액은 원 단위 정수로, 비율은 0~100 사이로 입력하세요."
+            : (e as Error).message,
+        );
+      } finally {
+        setSaving(false);
+      }
+    }
+    return (
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <fieldset disabled={saving}>
+          <legend>{labels[edit.purpose]} 목표</legend>
+          {conflict && (
+            <p role="alert">
+              최신본 · {row.target_ratio !== null ? row.target_ratio + "%" : won(row.target_amount)}
+              {" · 계정 "}
+              {row.account_ids.map(name).join(", ") || "없음"}
+              {" · 일정 "}
+              {row.commitment_ids.map((id) => "#" + id).join(", ") || "없음"}. 수정하지 않은 항목은 최신본을 유지합니다.
+            </p>
+          )}
+          <div className="allocation-fields">
+            <label>
+              목표 방식
+              <select
+                value={goal.ratio ? "ratio" : "amount"}
+                onChange={(e) => setDraft({ ...edit, goal: { ratio: e.target.value === "ratio", value: "" } })}
+              >
+                <option value="amount">고정 금액</option>
+                <option value="ratio">소득 비율</option>
+              </select>
+            </label>
+            <label>
+              {goal.ratio ? "목표 비율 (%)" : "목표 금액 (원)"}
+              <input
+                required
+                inputMode={goal.ratio ? "decimal" : "numeric"}
+                value={goal.value}
+                onChange={(e) => setDraft({ ...edit, goal: { ...goal, value: e.target.value } })}
+              />
+            </label>
+          </div>
+          {edit.purpose !== "spending" && (
+            <>
+              <h3>순납입 계정</h3>
+              <div className="allocation-options">
+                {accounts
+                  .filter((id) => !data?.accounts.some((a) => a.id === id))
+                  .map((id) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setDraft({ ...edit, accounts: toggle(accounts, id) })}
+                    >
+                      계정 #{id} 연결 해제
+                    </button>
+                  ))}
+                {data?.accounts
+                  .filter(
+                    (a) =>
+                      a.type === (edit.purpose === "debt_principal" ? "liability" : "asset") &&
+                      (!a.archived || row.account_ids.includes(a.id) || accounts.includes(a.id)),
+                  )
+                  .map((a) => (
+                    <button
+                      key={a.id}
+                      type="button"
+                      aria-pressed={accounts.includes(a.id)}
+                      onClick={() => setDraft({ ...edit, accounts: toggle(accounts, a.id) })}
+                    >
+                      {a.name}
+                      {a.archived ? " (보관)" : ""} #{a.id}
+                    </button>
+                  ))}
+              </div>
+            </>
+          )}
+          {!!data?.plans.length && (
+            <>
+              <h3>일정 직접 지정</h3>
+              <p>직접 지정한 목적을 먼저 적용합니다. 중복되면 한 목적에만 남겨 주세요.</p>
+              <div className="allocation-options">
+                {data.plans.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    aria-pressed={plans.includes(p.id)}
+                    onClick={() => setDraft({ ...edit, plans: toggle(plans, p.id) })}
+                  >
+                    #{p.id} {p.title} · {won(p.amount)} · {p.purposes.map((i) => labels[i]).join(", ") || "미지정"}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+          <div>
+            <button className="btn primary">{conflict ? "최신본에 내 초안 저장" : "저장"}</button>
+            <button
+              className="btn secondary"
+              type="button"
+              onClick={() => {
+                setDraft(undefined);
+                setMessage("");
+              }}
+            >
+              취소
+            </button>
+          </div>
+        </fieldset>
+      </form>
+    );
+  }
+
+  return (
+    <div className="allocations">
+      <h1>월 배분표</h1>
+      <div className="allocation-fields">
+        <label>
+          배분 월
+          <input
+            type="month"
+            value={month}
+            disabled={!!draft}
+            onChange={(e) => {
+              if (e.target.value) {
+                setParams({ month: e.target.value });
+                setMessage("");
+              }
+            }}
+          />
+        </label>
+        <label>
+          소득 기준
+          <select value={basis} disabled={saving} onChange={(e) => setBasis(e.target.value)}>
+            <option value="salary_only">급여만</option>
+            <option value="total_income">급여와 기타 수입</option>
+          </select>
+        </label>
+        <label>
+          원 단위
+          <select value={rounding} disabled={saving} onChange={(e) => setRounding(e.target.value)}>
+            <option value="half_up">반올림</option>
+            <option value="floor">내림</option>
+          </select>
+        </label>
+        <label>
+          평균 기간
+          <select value={months} disabled={saving} onChange={(e) => setMonths(e.target.value)}>
+            {[1, 2, 3, 6, 12].map((n) => (
+              <option key={n} value={n}>
+                최근 {n}개월
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {message && <p role="status">{message}</p>}
+      {!data && !error && <p role="status">배분 내역을 불러오는 중입니다.</p>}
+      {error && (
+        <p role="alert">
+          {error} <button onClick={reload}>다시 조회</button>
+        </p>
+      )}
+      {data && (
+        <>
+          <dl className="allocation-summary">
+            <div>
+              <dt>실수령 급여</dt>
+              <dd>{won(data.salary)}</dd>
+            </div>
+            <div>
+              <dt>급여 외 수입</dt>
+              <dd>{won(data.non_salary_income)}</dd>
+            </div>
+            <div>
+              <dt>기준 소득</dt>
+              <dd>{won(data.income)}</dd>
+            </div>
+            <div>
+              <dt>미배분액</dt>
+              <dd>{won(data.unallocated)}</dd>
+            </div>
+          </dl>
+          <p>
+            입금월 기준 소득에서 실제와 미결 예정을 뺀 금액입니다. 소비에는 이자와 환불을 반영하고, 나머지는 선택한
+            계정의 순납입을 합산합니다.
+          </p>
+          <p>
+            {data.period[0]} ~ {month} · 목표를 저장한 달은 0원도 평균에 포함합니다. 미설정·계정 중복 월은 제외합니다.
+          </p>
+          {data.income === "0" && <p>기준 소득이 0원이어서 비율을 계산할 수 없습니다.</p>}
+          {!!unsettled?.length && (
+            <p role="alert">
+              합산 보류 · {unsettled.map((p) => p.title + " #" + p.id + " " + won(p.amount)).join(", ")} · 목표 설정에서
+              일정을 한 목적에 지정하세요.
+            </p>
+          )}
+          <div className="allocation-grid">
+            {(Object.keys(labels) as Purpose[]).map((p) => {
+              const r = data.rows[p];
+              return (
+                <article key={p} data-purpose={p}>
+                  <h2>{labels[p]}</h2>
+                  {r.duplicates.length > 0 && (
+                    <p role="alert">중복 보류 · {r.duplicates.map(name).join(", ")} · 한 목적에만 남겨 주세요.</p>
+                  )}
+                  <dl>
+                    <div>
+                      <dt>목표</dt>
+                      <dd>
+                        {won(r.goal)} {r.target_ratio !== null && "(" + r.target_ratio + "%)"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>잔여</dt>
+                      <dd>{won(r.remaining)}</dd>
+                    </div>
+                    <div>
+                      <dt>월평균</dt>
+                      <dd>
+                        {won(r.average)} · {r.confirmed_months}개월 확인
+                      </dd>
+                    </div>
+                  </dl>
+                  <div className="allocation-links">
+                    <Link to={`/transactions?start=${start}&end=${end}`}>
+                      실제 {won(r.actual)} ({r.actual_ratio === null ? "—" : r.actual_ratio + "%"})
+                    </Link>
+                    <Link to={"/rules/commitments?month=" + month}>예정 {won(r.pending_planned)}</Link>
+                  </div>
+                  {r.account_ids
+                    .filter((id) => id in r.net)
+                    .map((id) => (
+                      <div key={id}>
+                        <AccountHistoryLink accountId={id} start={start} end={end} includeChildren={false}>
+                          {name(id)}
+                        </AccountHistoryLink>
+                        {" 순납입 "}
+                        {won(r.net[id])} · 월평균 {won(r.account_averages[id])}
+                      </div>
+                    ))}
+                  {draft?.purpose === p ? (
+                    editor(draft, r)
+                  ) : (
+                    <button
+                      className="btn secondary"
+                      disabled={!!draft}
+                      onClick={() => {
+                        setDraft({ month, purpose: p, version: r.version });
+                        setMessage("");
+                      }}
+                    >
+                      목표 설정
+                    </button>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
