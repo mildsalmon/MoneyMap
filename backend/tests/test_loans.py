@@ -394,7 +394,8 @@ def test_last_drawdown_relink_checks_every_date_and_rolls_back(client, deleted):
     assert report(client, "2026-01-04")["loans"][0]["closing_principal"] == "0"
 
 
-def test_relink_multiple_stale_drawdowns_one_at_a_time(client):
+@pytest.mark.parametrize("first_amount", [10, 9])
+def test_relink_multiple_stale_drawdowns_one_at_a_time(client, first_amount):
     debt = test_api.make_account(client, "대출", "liability")
     cash = test_api.make_account(client, "은행", "asset")
     receipt = save(client, command(debt, opening_principal="0"))
@@ -409,36 +410,42 @@ def test_relink_multiple_stale_drawdowns_one_at_a_time(client):
         assert edit.put(client, draw, edit.body(draw, memo="정정")).is_success
     loan = report(client)["loans"][0]
     assert loan["closing_principal"] == "-20"
-    for index, row in enumerate(loan["allocations"][:2]):
-        draw = detail(client, row["transaction_id"])
-        if index == 1:
-            partial = report(client)
-            assert partial["loans"][0]["closing_principal"] == "-10"
-            change(
-                client,
-                receipt,
-                "allocate",
-                409,
-                allocation_id=row["id"],
-                **link(draw, debt, 9, "drawdown"),
-            )
-            assert report(client) == partial
+    first, second = loan["allocations"][:2]
+    first_draw = detail(client, first["transaction_id"])
+    second_draw = detail(client, second["transaction_id"])
+    first_link = link(
+        first_draw, debt, first_amount, "drawdown", allocation_id=first["id"]
+    )
+    last_link = link(second_draw, debt, 10, "drawdown", allocation_id=second["id"])
+    receipt = change(client, receipt, "allocate", **first_link)
+    if first_amount == 9:
         receipt = change(
             client,
             receipt,
-            "allocate",
-            allocation_id=row["id"],
-            **link(draw, debt, 10, "drawdown"),
+            "statement",
+            statement_date="2026-01-31",
+            statement_balance="0",
         )
+        larger = dict(first_link, allocated_amount="10")
+        before = report(client)
+        assert before["loans"][0]["closing_principal"] == "-11"
+        for invalid in [
+            last_link,
+            dict(first_link, allocated_amount="8"),
+            dict(last_link, allocation_id=first["id"]),
+            dict(larger, statement_date="2026-01-31"),
+        ]:
+            change(client, receipt, "allocate", 409, **invalid)
+            assert report(client) == before
+        receipt = change(client, receipt, "allocate", **larger)
+    partial = report(client)
+    assert partial["loans"][0]["closing_principal"] == "-10"
+    short = dict(last_link, allocated_amount="9")
+    change(client, receipt, "allocate", 409, **short)
+    assert report(client) == partial
+    receipt = change(client, receipt, "allocate", **last_link)
     assert report(client)["loans"][0]["closing_principal"] == "0"
-    change(
-        client,
-        receipt,
-        "allocate",
-        409,
-        allocation_id=row["id"],
-        **link(draw, debt, 9, "drawdown"),
-    )
+    change(client, receipt, "allocate", 409, **short)
 
 
 def test_grouped_debt_remains_visible_until_transfer_and_explicit_relink(client):

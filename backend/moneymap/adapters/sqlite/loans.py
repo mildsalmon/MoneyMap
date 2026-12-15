@@ -184,14 +184,23 @@ def _allocate(conn, loan_id, change):
     verify_principal = change.kind in ("regular_principal", "extra_principal")
     if change.allocation_id is not None:
         drawdowns = {
-            row["id"]: row["needs_relink"]
+            row["id"]: row
             for row in entries(conn, loan_id)
             if row["kind"] == "drawdown"
         }
-        if change.allocation_id in drawdowns:
-            restoring = drawdowns.pop(change.allocation_id)
-            if not restoring or not any(drawdowns.values()):
-                verify_principal = True
+        previous = drawdowns.pop(change.allocation_id, None)
+        if previous and not verify_principal:
+            pending = any(row["needs_relink"] for row in drawdowns.values())
+            increase_only = (
+                change.kind == "drawdown"
+                and change.posting_id == previous["live_posting_id"]
+                and source["date"] == previous["posting_date"]
+                and change.statement_date == previous["statement_date"]
+                and change.allocated_amount > int(previous["allocated_amount"])
+            )
+            verify_principal = not (
+                pending and (previous["needs_relink"] or increase_only)
+            )
         if not conn.execute(
             """UPDATE loan_allocations SET kind=?,transaction_id=?,live_posting_id=?,
             transaction_version=?,posting_amount=?,posting_date=?,allocated_amount=?,statement_date=?
