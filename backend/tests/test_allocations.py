@@ -468,18 +468,41 @@ def test_generated_outflows_survive_rule_deletion_but_not_transaction_reuse(
     assert report(client)["unallocated"] == "-60"
 
 
-def apply_payment(client, plan, txn, amount):
+def apply_payment(client, plan, txn, amount, stage="payment"):
     (link,) = commitments.report(client, transaction_id=txn)["postings"]
     return commitments.save(
         client,
         dict(
             **plan,
             request_id=str(uuid4()),
-            stage="payment",
+            stage=stage,
             transaction_id=txn,
             transaction_version=link["transaction_version"],
             posting_id=link["posting_id"],
             allocated_amount=str(amount),
+        ),
+    )
+
+
+def choose_alias(client, kind, *, duplicate=False):
+    group = next(
+        g
+        for g in commitments.report(client)["candidates"]
+        if any(o["kind"] == kind for o in g["options"])
+    )
+    if duplicate:
+        assert {"recurring_rule", "installment"} <= {
+            o["kind"] for o in group["options"]
+        }
+    picked = next(o for o in group["options"] if o["kind"] == kind)
+    return commitments.save(
+        client,
+        dict(
+            request_id=str(uuid4()),
+            version=0,
+            month="2026-01",
+            token=group["token"],
+            source_key=picked["key"],
         ),
     )
 
@@ -531,19 +554,8 @@ def test_correlate_installment_and_schedule_credits(client, mode, expected):
     if mode in ("prepaid", "alias_prepaid"):
         tx = pay(10)
         assign(tx, 10)
-    (group,) = commitments.report(client)["candidates"]
     kind = "recurring_rule" if mode in ("rule", "alias_prepaid") else "installment"
-    picked = next(o for o in group["options"] if o["kind"] == kind)
-    plan = commitments.save(
-        client,
-        dict(
-            request_id=str(uuid4()),
-            version=0,
-            month="2026-01",
-            token=group["token"],
-            source_key=picked["key"],
-        ),
-    )
+    plan = choose_alias(client, kind)
     save(client, target("debt_principal", a["card"]))
     if mode == "rule":
         assign(pay(20), 20)
@@ -942,7 +954,8 @@ def test_asset_purchase_refund_before_and_after_confirmation(client):
     )
 
 
-def test_same_day_direct_fee_and_prebooked_interest(client):
+@pytest.mark.parametrize("explicit", [False, True])
+def test_same_day_direct_fee_and_prebooked_interest(client, explicit):
     from test_installment_costs import split, statement_purchase
 
     a, item = statement_purchase(client, date="2025-12-15", first_due_date="2026-01-10")
@@ -965,16 +978,17 @@ def test_same_day_direct_fee_and_prebooked_interest(client):
             ],
         ),
     ).json()
-    assert split(
-        client,
-        txn["id"],
-        "billed_payment",
-        item,
-        amount=10000,
-        interest=600,
-        fee=100,
-        interest_charge_id=charge["id"],
-    ).is_success
+    if explicit:
+        assert split(
+            client,
+            txn["id"],
+            "billed_payment",
+            item,
+            amount=10000,
+            interest=600,
+            fee=100,
+            interest_charge_id=charge["id"],
+        ).is_success
     apply_payment(client, plan, txn["id"], 10700)
     assert_card_balance(
         client, spending=700, costs=0, principal=10000, remaining=0, balance=-10700
@@ -1019,3 +1033,183 @@ def test_v18_review_compares_frozen_amount_to_statement_including_costs(
                     remaining=9300,
                     balance=-10700,
                 )
+
+
+@pytest.mark.parametrize(
+    "choice", ["installment", "planned", "recurring_rule", "unrelated"]
+)
+def test_v18_detached_rule_when_other_alias_was_chosen(monkeypatch, choice):
+    from fastapi.testclient import TestClient
+    from test_actual_rule_editing import at
+
+    at(monkeypatch, "2026-01-20")
+    with monkeypatch.context() as patch:
+        patch.setattr(database, "MIGRATIONS", database.MIGRATIONS[:18])
+        with TestClient(test_api.create_app(":memory:")) as c:
+            a, _ = installment_case(c)
+            destination = (
+                a["card"]
+                if choice != "unrelated"
+                else test_api.make_account(c, "다른 카드", "liability")
+            )
+            rid = rule(c, a["cash"], destination)
+            if choice == "planned":
+                sid = c.post(
+                    "/api/scenarios",
+                    json=dict(
+                        name="계획", description="테스트", fork_date="2026-01-01"
+                    ),
+                ).json()["scenario"]["id"]
+                assert c.post(
+                    f"/api/scenarios/{sid}/planned-transactions",
+                    json=dict(
+                        scenario_version=1,
+                        date="2026-01-10",
+                        description="카드 결제",
+                        postings=[
+                            dict(account_id=a["card"], amount=30, currency="KRW"),
+                            dict(account_id=a["cash"], amount=-30, currency="KRW"),
+                        ],
+                    ),
+                ).is_success
+            plan = choose_alias(
+                c,
+                choice if choice != "unrelated" else "installment",
+                duplicate=choice != "unrelated",
+            )
+            (tx,) = c.post("/api/materialize").json()["transactions"]
+            assert c.delete(f"/api/rules/{rid}").is_success
+            patch.undo()
+            with closing(connect(c.app.state.db_path)) as db:
+                init_db(db)
+            save(c, target("debt_principal", a["card"]))
+            result = report(c)
+            if choice == "unrelated":
+                assert result["plans"][0]["status"] == "confirmed"
+                assert result["rows"]["debt_principal"]["pending_planned"] == "30"
+            else:
+                assert result["plans"][0]["status"] == "needs_review"
+                assert result["rows"]["debt_principal"]["pending_planned"] == "0"
+                apply_payment(c, plan, tx["id"], 30)
+                assert report(c)["plans"][0]["status"] == "confirmed"
+            assert result["unallocated"] == "-30"
+
+
+@pytest.mark.parametrize(
+    "mode", ["auto", "linked", "both", "partial", "later", "settlement"]
+)
+def test_card_charge_without_billed_payment(client, monkeypatch, mode):
+    from test_actual_rule_editing import at
+    from test_installment_costs import split, statement_purchase
+
+    at(monkeypatch, "2026-01-20")
+    a, item = statement_purchase(client, date="2025-12-15", first_due_date="2026-01-10")
+    generated = mode in ("auto", "both")
+    if generated:
+        rule(client, a["cash"], a["card"], 10700)
+    plan = choose_alias(
+        client,
+        "recurring_rule" if mode == "both" else "installment",
+        duplicate=generated,
+    )
+    save(client, target("debt_principal", a["card"]))
+    charge = transfer(client, a["interest"], a["card"], 600)
+    assert split(client, charge["id"], "charge", item, interest=600).is_success
+    if generated:
+        fee = transfer(client, a["fee"], a["card"], 100)
+        assert split(client, fee["id"], "charge", item, fee=100).is_success
+        (tx,) = client.post("/api/materialize").json()["transactions"]
+        if mode == "both":
+            apply_payment(client, plan, tx["id"], 10700)
+        assert_card_balance(
+            client, spending=700, costs=0, principal=10000, remaining=0, balance=-10700
+        )
+    else:
+        amount = 5000 if mode == "partial" else 10600
+        tx = transfer(
+            client,
+            a["card"],
+            a["cash"],
+            amount,
+            day="2026-02-02" if mode == "later" else "2026-01-10",
+        )
+        apply_payment(
+            client,
+            plan,
+            tx["id"],
+            amount,
+            stage="settlement" if mode == "settlement" else "payment",
+        )
+        if mode == "partial":
+            held = report(client)
+            assert held["plans"][0]["status"] == "needs_review"
+            assert held["rows"]["debt_principal"]["actual"] == "0"
+            assert split(
+                client,
+                tx["id"],
+                "billed_payment",
+                item,
+                amount=4400,
+                interest=600,
+                interest_charge_id=charge["id"],
+            ).is_success
+            assert_card_balance(
+                client,
+                spending=600,
+                costs=100,
+                principal=4400,
+                remaining=5600,
+                balance=-10700,
+            )
+        elif mode == "later":
+            assert_card_balance(
+                client, spending=600, costs=100, principal=0, remaining=0, balance=-700
+            )
+            save(client, target("debt_principal", a["card"], month="2026-02"))
+            feb = report(client, month="2026-02", months=2)
+            assert feb["rows"]["debt_principal"]["actual"] == "10000"
+            assert feb["rows"]["debt_principal"]["average"] == "5000"
+        else:
+            assert_card_balance(
+                client,
+                spending=600,
+                costs=100,
+                principal=10000,
+                remaining=0,
+                balance=-10700,
+            )
+
+
+@pytest.mark.parametrize("mode", ["split", "combined", "no_allocation", "other_card"])
+def test_refund_to_another_account_preserves_principal(client, mode):
+    import test_installments as installments
+
+    a, item = installment_case(client)
+    other = test_api.make_account(
+        client, "환불처", "liability" if mode == "other_card" else "asset"
+    )
+    commitments.confirm(client, commitments.report(client)["candidates"][0])
+    save(client, target("debt_principal", a["card"]))
+    if mode == "split":
+        transfer(client, other, a["expense"], 10)
+        txn = transfer(client, a["card"], a["cash"], 30)
+    else:
+        txn = client.post(
+            "/api/transactions",
+            json=dict(
+                date="2026-01-10",
+                description="카드 결제와 다른 계정 환불",
+                postings=[
+                    dict(account_id=a["card"], amount=30),
+                    dict(account_id=a["cash"], amount=-30),
+                    dict(account_id=other, amount=10),
+                    dict(account_id=a["expense"], amount=-10),
+                ],
+            ),
+        ).json()
+    if mode == "no_allocation":
+        assert report(client)["rows"]["debt_principal"]["actual"] == "30"
+    assert installments.allocate(client, txn["id"], [(item, 30)]).is_success
+    assert_card_balance(
+        client, spending=-10, costs=0, principal=30, remaining=0, balance=-20
+    )

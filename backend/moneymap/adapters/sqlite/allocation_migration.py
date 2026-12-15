@@ -1,12 +1,16 @@
 """v19. Conflicts are derived from the current month’s mappings."""
 
+from moneymap.domain.scenario import ACTUAL_SCENARIO_ID
+
+from .krw_reporting import KRW_TRANSACTION
+
 
 def migrate_allocations(conn):
     from .database import _execute_script
 
     _execute_script(
         conn,
-        """
+        f"""
 -- Either confirmation or materialization can happen first. Keep the link
 -- when deleting a rule detaches its transactions and cascades source aliases.
 CREATE TABLE allocation_occurrences (
@@ -71,6 +75,17 @@ INSERT INTO allocation_review
  SELECT c.id FROM commitments c
  WHERE (c.source_kind='recurring_rule' AND NOT EXISTS (
    SELECT 1 FROM commitment_sources s WHERE s.commitment_id=c.id AND s.rule_id IS NOT NULL
+ )) OR (c.source_kind IN ('installment','planned') AND NOT EXISTS (
+   SELECT 1 FROM commitment_sources s WHERE s.commitment_id=c.id AND s.rule_id IS NOT NULL
+ ) AND EXISTS (
+   -- A deleted rule can also have been the unselected alias of this bill.
+   -- Matching legs are grounds for review, never proof of a payment.
+   SELECT 1 FROM transactions t JOIN postings outflow ON outflow.txn_id=t.id
+   JOIN postings debit ON debit.txn_id=t.id
+   JOIN commitment_sources s ON s.commitment_id=c.id AND s.to_account_id=debit.account_id
+   WHERE t.date=c.occurrence_date AND t.scenario_id={ACTUAL_SCENARIO_ID} AND t.posted=1
+     AND t.entry_origin='rule' AND t.source_rule_id IS NULL AND {KRW_TRANSACTION}
+     AND outflow.account_id=c.account_id AND outflow.amount=-c.amount AND debit.amount>0
  )) OR EXISTS (
    SELECT 1 FROM commitment_sources s JOIN installments i ON s.installment_id=i.id
    JOIN installment_allocations a ON a.installment_id=i.id
