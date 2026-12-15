@@ -6,11 +6,12 @@ import "./cash-month.css";
 
 const won = (value: string | null) => value === null ? "—" : fmtWon(BigInt(value));
 
-function Totals({ label, summary }: { label: string; summary: Summary }) {
+function Totals({ label, name, opening, summary }: { label: string; name: string; opening: string | null; summary: Summary }) {
   const day = summary.first_shortage_date;
   return <article>
-    <h2>{label}</h2>
+    <h2>{label} · {name}</h2>
     <dl>
+      <div><dt>월초 잔액</dt><dd>{won(opening)}</dd></div>
       <div><dt>월말 잔액</dt><dd>{won(summary.closing_balance)}</dd></div>
       <div><dt>최대 부족액</dt><dd>{won(summary.maximum_shortage)}</dd></div>
     </dl>
@@ -38,7 +39,7 @@ export function CashMonth({ gen }: { gen: number }) {
   const today = todayIso();
   const month = params.get("month") ?? today.slice(0, 7);
   const asOf = params.get("as_of_date") ?? today;
-  const selected = params.getAll("account_ids");
+  const selected = [...new Set(params.getAll("account_ids").map(value => /^\d+$/.test(value) ? String(Number(value)) : value))];
   function filters(nextMonth: string, nextDate: string, ids: string[]) {
     const query = new URLSearchParams({ month: nextMonth, as_of_date: nextDate });
     for (const account of ids) query.append("account_ids", account);
@@ -65,17 +66,20 @@ export function CashMonth({ gen }: { gen: number }) {
             const active = selected.includes(key);
             return <button key={key} className="btn secondary" aria-pressed={active}
               onClick={() => setParams(filters(month, asOf, active ? selected.filter(value => value !== key) : [...selected, key]),
-                { replace: true })}>{account.name}</button>;
+                { replace: true })}>{account.path}</button>;
           })}
           {!data.accounts.length && <Link to="/accounts">계정 설정</Link>}
         </fieldset>
         {!data.baseline || !data.scenario ? <p>현금 계정을 선택하세요.</p> : <>
-          <p>월초 잔액 <strong>{won(data.opening_balance)}</strong> · 전월 말 마감 기준</p>
-          <p>기준안은 실제 장부와 확정 일정·기존 예정을, 비교안은 여기에 ‘{data.scenario_name}’의 가정까지 반영합니다. 부족은 일 마감 잔액으로 판단합니다.</p>
+          <p>월초 잔액은 전월 말 마감액입니다. 기준일 이후에는 각 안의 예상 잔액을 이월합니다. 부족은 일 마감 잔액으로 판단합니다.</p>
           <div className="cash-totals">
-            <Totals label="기준안" summary={data.baseline} />
-            <Totals label="비교안" summary={data.scenario} />
+            <Totals label="기준안" name={data.baseline_name} opening={data.opening_balance} summary={data.baseline} />
+            <Totals label="비교안" name={data.scenario_name} opening={data.scenario_opening_balance} summary={data.scenario} />
           </div>
+          {data.warnings.length > 0 && <section className="cash-notice">
+            <h2>확인이 필요한 일정</h2>
+            {data.warnings.map((warning, index) => <p key={index}>{warning}</p>)}
+          </section>}
           <Notices label="지난 미결제" rows={data.overdue_unsettled} />
           <Notices label="결제일 미정" rows={data.unscheduled_settlement} />
           <Notices label="출금 계정 미정" rows={data.unassigned} />

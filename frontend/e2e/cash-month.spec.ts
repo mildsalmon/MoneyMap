@@ -5,7 +5,7 @@ import { withLedger } from "./withLedger";
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
 async function touch(page: Page) {
-  const sizes = await page.locator("a:visible,button:visible,select:visible,input:visible,[role=button]:visible,[tabindex='0']:visible").evaluateAll(nodes =>
+  const sizes = await page.locator("a:visible,button:visible,select:visible,input:visible,summary:visible,[role=button]:visible,[tabindex='0']:visible").evaluateAll(nodes =>
     nodes.map(node => {
       const { width, height } = node.getBoundingClientRect();
       return { width, height, element: node.outerHTML.slice(0, 96) };
@@ -47,6 +47,35 @@ async function sample(request: APIRequestContext, api: string) {
   }));
   return { bank, savings, income, expense, path, post, tag, snapshot, transaction };
 }
+
+test("동명 계정 경로, 정규화한 선택과 중복 응답 차단", async ({ page, request }, info) => {
+  await withLedger(page, info.outputPath("paths.db"), "empty", async api => {
+    const { path, tag, post, transaction } = await sample(request, api);
+    const deposit = async (name: string) => {
+      const parent = await post("/accounts", { name: tag + name, type: "asset", is_placeholder: true });
+      return (await post("/accounts", { name: "예금", type: "asset", parent_id: parent.id })).id;
+    };
+    const first = await deposit("그룹A"), second = await deposit("그룹B");
+    const card = (await post("/accounts", { name: tag + "카드", type: "liability" })).id;
+    await post("/rules", { description: tag, amount: 30, schedule: "monthly:10", start_date: "2026-02-10",
+      end_date: "2026-02-10", from_account_id: first, to_account_id: card });
+    await transaction("2026-02-10", first, card, 30, true);
+    await page.goto(`${path}/cash-month?month=2026-02&as_of_date=2026-02-02&account_ids=0${first}&account_ids=${first}&account_ids=${second}`);
+    const button = page.getByRole("button", { name: `${tag}그룹A / 예금` });
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: `${tag}그룹B / 예금` })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByText(/중복 후보/)).toBeVisible();
+    await expect(page.locator("tbody tr").last().locator("td").last()).toHaveText("−₩30");
+    await touch(page);
+    const response = await request.get(`${api}${path}/cash-month?month=2026-02&as_of_date=2026-02-02&account_ids=${first}&account_ids=${second}`);
+    expect(response.ok()).toBeTruthy();
+    const json = await response.json();
+    await page.route("**/api/scenarios/*/cash-month?*", route => route.fulfill({ json: { ...json, account_ids: [first, first] } }));
+    await page.reload();
+    await expect(page.getByRole("alert")).toContainText("응답");
+    await expect(page.getByRole("table")).toHaveCount(0);
+  });
+});
 
 test("배너 거래 삭제 후 선택 조건을 유지하고 마감을 다시 계산한다", async ({ page, request }, info) => {
   await withLedger(page, info.outputPath("banner.db"), "empty", async api => {

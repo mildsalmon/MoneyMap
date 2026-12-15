@@ -38,12 +38,7 @@ def mutate(conn, command, action, target, apply):
     body = command.model_dump(mode="json")
     # Commands issued before v15 must still match their durable receipt.
     if action == "create" and command.statement is None:
-        for key in (
-            "statement",
-            "statement_date",
-            "interest_account_id",
-            "fee_account_id",
-        ):
+        for key in ("statement", "statement_date", "interest_account_id", "fee_account_id"):
             body.pop(key)
     if action == "allocate":
         for row in body["allocations"]:
@@ -100,9 +95,7 @@ def create(conn, command):
             raise DomainValidationError("명세서 기준일은 오늘 또는 과거여야 합니다")
         if command.date > now().date():
             raise DomainValidationError("구매일은 오늘 또는 과거여야 합니다")
-        by_id = posting_accounts_on(
-            conn, command.date, {command.debit_account_id, command.card_account_id}
-        )
+        by_id = posting_accounts_on(conn, command.date, {command.debit_account_id, command.card_account_id})
         # The plan also commits future payments to this card and cash account.
         # Preserve their separate current-lifecycle checks.
         accounts = SqliteAccountRepository(conn).find_all()
@@ -113,13 +106,9 @@ def create(conn, command):
         for account in accounts:
             if account.id in schedule_ids:
                 if account.archived or account.is_system:
-                    raise DomainValidationError(
-                        "납부에 사용할 수 있는 통장과 카드를 선택하세요"
-                    )
+                    raise DomainValidationError("납부에 사용할 수 있는 통장과 카드를 선택하세요")
                 if account.id in cost_ids and account.type.value != "expense":
-                    raise DomainValidationError(
-                        "이자와 수수료는 비용 계정을 선택하세요"
-                    )
+                    raise DomainValidationError("이자와 수수료는 비용 계정을 선택하세요")
                 by_id[account.id] = account
         if any(account.currency != "KRW" for account in by_id.values()):
             raise DomainValidationError("사용 가능한 원화 말단 계정을 선택하세요")
@@ -159,9 +148,7 @@ def create(conn, command):
                 command.card_account_id,
                 command.cash_account_id,
                 command.principal,
-                int(command.exclude_from_spend),
-                command.interest_account_id,
-                command.fee_account_id,
+                int(command.exclude_from_spend), command.interest_account_id, command.fee_account_id,
             ),
         ).lastrowid
         for row in command.rows():
@@ -172,12 +159,7 @@ def create(conn, command):
             if command.statement is not None:
                 conn.execute(
                     "INSERT INTO installment_statements VALUES(?,?,?,?,0,0)",
-                    (
-                        row_id,
-                        (command.statement_date or command.date).isoformat(),
-                        row["interest"],
-                        row["fee"],
-                    ),
+                    (row_id, (command.statement_date or command.date).isoformat(), row["interest"], row["fee"]),
                 )
         return {"id": plan_id, "purchase_id": purchase_id}
 
@@ -209,10 +191,8 @@ def rule_context(plan, rules, rows):
 
 
 def statement_costs(entry):
-    return {
-        key: entry[key] if entry is not None else 0
-        for key in ("interest", "fee", "cancelled_interest", "early_fee")
-    }
+    return {key: entry[key] if entry is not None else 0
+            for key in ("interest", "fee", "cancelled_interest", "early_fee")}
 
 
 def read_plans(conn, as_of=None):
@@ -228,16 +208,12 @@ def read_plans(conn, as_of=None):
         return []
     day = as_of.isoformat()
     statements = {}
-    for entry in conn.execute(
-        "SELECT * FROM installment_statements WHERE effective_date<=? ORDER BY effective_date",
-        (day,),
-    ):
+    for entry in conn.execute("SELECT * FROM installment_statements WHERE effective_date<=? ORDER BY effective_date", (day,)):
         statements[entry["installment_id"]] = entry
     allocations = defaultdict(list)
     for entry in conn.execute(
         """SELECT a.*,t.date,t.description FROM installment_allocations a
-           JOIN transactions t ON t.id=a.transaction_id WHERE t.date<=? ORDER BY t.date,t.id""",
-        (day,),
+           JOIN transactions t ON t.id=a.transaction_id WHERE t.date<=? ORDER BY t.date,t.id""", (day,)
     ):
         allocations[entry["installment_id"]].append(dict(entry))
     by_plan = defaultdict(list)
@@ -249,13 +225,8 @@ def read_plans(conn, as_of=None):
             statement.update(interest=None, fee=None)
         row.update(row_balances(row["principal"], statement, allocations[row["id"]]))
         row["unknown_cost"] = row["interest"] is None or row["fee"] is None
-        row["status"] = (
-            "paid"
-            if not row["unpaid_total"] and not row["unknown_cost"]
-            else "needs_confirmation"
-            if row["due_date"] <= day
-            else "scheduled"
-        )
+        row["status"] = ("paid" if not row["unpaid_total"] and not row["unknown_cost"]
+                         else "needs_confirmation" if row["due_date"] <= day else "scheduled")
         by_plan[row["plan_id"]].append(row)
     for p in plans:
         p["installments"] = by_plan[p["id"]]
@@ -270,10 +241,8 @@ def read_plans(conn, as_of=None):
 
 def bill_capacity(rules, day, cash, card):
     return sum(
-        r.amount.amount
-        for r in rules
-        if r.from_account_id == cash
-        and r.to_account_id == card
+        r.amount.amount for r in rules
+        if r.from_account_id == cash and r.to_account_id == card
         and r.start_date <= day <= (r.end_date or day)
         and next(r.schedule.occurrences(day, day), None) is not None
     )
@@ -304,11 +273,13 @@ def uncovered_plans(plans, rules):
     return uncovered
 
 
-def list_plans(conn):
+def list_plans(conn, as_of=None):
     from .rules import ScenarioRuleWriter
 
     rules = ScenarioRuleWriter(conn).find_by_scenario(1)
-    plans = read_plans(conn)
+    plans = read_plans(conn, as_of)
+    if as_of is not None:
+        plans = [plan for plan in plans if plan["purchase_date"] <= as_of.isoformat()]
     uncovered = uncovered_plans(plans, rules)
     for p in plans:
         candidates, signature = rule_context(p, rules, p["installments"])
@@ -326,27 +297,21 @@ def list_plans(conn):
             p["needs_projection_decision"] = True
     return {
         "revision": revision(conn),
-        "as_of": now().date().isoformat(),
+        "as_of": (as_of or now().date()).isoformat(),
         "plans": plans,
     }
 
 
 def validate_row_history(conn, row_id):
     """Replacements and unlinks must leave every historical day consistent."""
-    principal = conn.execute(
-        "SELECT principal FROM installments WHERE id=?", (row_id,)
-    ).fetchone()[0]
+    principal = conn.execute("SELECT principal FROM installments WHERE id=?", (row_id,)).fetchone()[0]
     entries = conn.execute(
         """SELECT a.*,t.date FROM installment_allocations a JOIN transactions t ON t.id=a.transaction_id
-           WHERE a.installment_id=? ORDER BY t.date,t.id""",
-        (row_id,),
+           WHERE a.installment_id=? ORDER BY t.date,t.id""", (row_id,),
     ).fetchall()
-    statements = {
-        row["effective_date"]: row
-        for row in conn.execute(
-            "SELECT * FROM installment_statements WHERE installment_id=?", (row_id,)
-        )
-    }
+    statements = {row["effective_date"]: row for row in conn.execute(
+        "SELECT * FROM installment_statements WHERE installment_id=?", (row_id,)
+    )}
     by_day = defaultdict(list)
     by_txn = {a["transaction_id"]: a for a in entries}
     drawn = defaultdict(int)
@@ -357,14 +322,8 @@ def validate_row_history(conn, row_id):
             if charge_id is None:
                 continue
             charge = by_txn.get(charge_id)
-            if (
-                charge is None
-                or charge["kind"] != "charge"
-                or charge["date"] > a["date"]
-            ):
-                raise DomainValidationError(
-                    "같은 회차에 먼저 연결한 비용 분개를 선택하세요"
-                )
+            if charge is None or charge["kind"] != "charge" or charge["date"] > a["date"]:
+                raise DomainValidationError("같은 회차에 먼저 연결한 비용 분개를 선택하세요")
             key = (charge_id, component)
             drawn[key] += a[component]
             if drawn[key] > charge[component]:
@@ -379,36 +338,20 @@ def validate_row_history(conn, row_id):
 
 def update_statement(conn, row_id, command):
     def apply():
-        row = conn.execute(
-            """SELECT p.interest_account_id,t.date FROM installments i
+        row = conn.execute("""SELECT p.interest_account_id,t.date FROM installments i
             JOIN installment_plans p ON p.id=i.plan_id JOIN transactions t ON t.id=p.purchase_id
-            WHERE i.id=?""",
-            (row_id,),
-        ).fetchone()
+            WHERE i.id=?""", (row_id,)).fetchone()
         if row is None:
             raise DomainNotFoundError("회차가 없습니다", code="installment_not_found")
         if not row["interest_account_id"]:
-            raise DomainValidationError(
-                "명세서 방식의 회차에서 비용을 변경할 수 있습니다"
-            )
+            raise DomainValidationError("명세서 방식의 회차에서 비용을 변경할 수 있습니다")
         day = command.effective_date.isoformat()
         if day < row["date"] or command.effective_date > now().date():
-            raise DomainValidationError(
-                "명세서 기준일은 구매일부터 오늘 사이여야 합니다"
-            )
-        conn.execute(
-            """INSERT INTO installment_statements VALUES(?,?,?,?,?,?)
+            raise DomainValidationError("명세서 기준일은 구매일부터 오늘 사이여야 합니다")
+        conn.execute("""INSERT INTO installment_statements VALUES(?,?,?,?,?,?)
             ON CONFLICT(installment_id,effective_date) DO UPDATE SET interest=excluded.interest,
             fee=excluded.fee,cancelled_interest=excluded.cancelled_interest,early_fee=excluded.early_fee""",
-            (
-                row_id,
-                day,
-                command.interest,
-                command.fee,
-                command.cancelled_interest,
-                command.early_fee,
-            ),
-        )
+            (row_id, day, command.interest, command.fee, command.cancelled_interest, command.early_fee))
         validate_row_history(conn, row_id)
 
     return mutate(conn, command, "statement", row_id, apply)
@@ -420,27 +363,19 @@ def allocation_postings(kind, allocation, plan, amounts):
     if allocation.amount:
         if kind not in ("payment", "billed_payment", "refund"):
             raise DomainValidationError("비용 연결에는 원금을 배분할 수 없습니다")
-        yield (
-            card,
-            plan["debit_account_id"] if kind == "refund" else cash,
-            allocation.amount,
-        )
+        yield card, plan["debit_account_id"] if kind == "refund" else cash, allocation.amount
     for component in ("interest", "fee"):
         value = getattr(allocation, component)
         charge_id = getattr(allocation, f"{component}_charge_id")
         if charge_id and (not value or kind not in ("billed_payment", "charge_refund")):
-            raise DomainValidationError(
-                "선기장 비용 납부 또는 미납 청구 환급에 원래 비용 분개를 연결하세요"
-            )
+            raise DomainValidationError("선기장 비용 납부 또는 미납 청구 환급에 원래 비용 분개를 연결하세요")
         if value and kind == "charge_refund" and not charge_id:
             raise DomainValidationError("환급할 선기장 비용 분개를 선택하세요")
         if not value:
             continue
         expense = plan[f"{component}_account_id"]
         if not expense or kind == "refund":
-            raise DomainValidationError(
-                "비용 배분은 명세서의 납부 또는 비용 환급으로 연결하세요"
-            )
+            raise DomainValidationError("비용 배분은 명세서의 납부 또는 비용 환급으로 연결하세요")
         if kind == "payment":
             yield expense, cash, value
         elif kind == "charge":
@@ -481,13 +416,9 @@ def allocate(conn, command):
         amounts = {}
         for p in postings:
             amounts[p["account_id"]] = amounts.get(p["account_id"], 0) + p["amount"]
-        touched = {
-            r[0]
-            for r in conn.execute(
-                "SELECT installment_id FROM installment_allocations WHERE transaction_id=?",
-                (command.transaction_id,),
-            )
-        }
+        touched = {r[0] for r in conn.execute(
+            "SELECT installment_id FROM installment_allocations WHERE transaction_id=?", (command.transaction_id,)
+        )}
         conn.execute(
             "DELETE FROM installment_allocations WHERE transaction_id=?",
             (command.transaction_id,),
@@ -504,38 +435,19 @@ def allocate(conn, command):
                 )
             if txn["date"] < row["purchase_date"]:
                 raise DomainValidationError("구매일 이전 거래는 연결할 수 없습니다")
-            for debit, credit, value in allocation_postings(
-                command.kind, allocation, row, amounts
-            ):
+            for debit, credit, value in allocation_postings(command.kind, allocation, row, amounts):
                 used_debit[debit] = used_debit.get(debit, 0) + value
                 used_credit[credit] = used_credit.get(credit, 0) + value
-                if used_debit[debit] > amounts.get(debit, 0) or used_credit[
-                    credit
-                ] > -amounts.get(credit, 0):
-                    raise DomainValidationError(
-                        "배분 합계가 거래의 해당 차변 또는 대변 금액을 넘습니다"
-                    )
-            for charge_id in {
-                allocation.interest_charge_id,
-                allocation.fee_charge_id,
-            } - {None}:
-                if not conn.execute(
-                    "SELECT 1 FROM transactions WHERE id=?", (charge_id,)
-                ).fetchone():
+                if used_debit[debit] > amounts.get(debit, 0) or used_credit[credit] > -amounts.get(credit, 0):
+                    raise DomainValidationError("배분 합계가 거래의 해당 차변 또는 대변 금액을 넘습니다")
+            for charge_id in {allocation.interest_charge_id, allocation.fee_charge_id} - {None}:
+                if not conn.execute("SELECT 1 FROM transactions WHERE id=?", (charge_id,)).fetchone():
                     raise DomainValidationError("선기장 비용 거래가 없습니다")
             conn.execute(
                 """INSERT INTO installment_allocations(transaction_id,installment_id,kind,amount,interest,fee,interest_charge_id,fee_charge_id)
                    VALUES(?,?,?,?,?,?,?,?)""",
-                (
-                    command.transaction_id,
-                    allocation.installment_id,
-                    command.kind,
-                    allocation.amount,
-                    allocation.interest,
-                    allocation.fee,
-                    allocation.interest_charge_id,
-                    allocation.fee_charge_id,
-                ),
+                (command.transaction_id, allocation.installment_id, command.kind, allocation.amount,
+                 allocation.interest, allocation.fee, allocation.interest_charge_id, allocation.fee_charge_id),
             )
             touched.add(allocation.installment_id)
         for row_id in touched:
@@ -640,7 +552,7 @@ def projection_inputs(
     scenario_rules=(),
     *,
     ancestor_rules=(),
-    include_fork=False,
+    cash_accounts=None,
     excluded_installments=(),
 ):
     events, warnings = [], []
@@ -650,8 +562,17 @@ def projection_inputs(
     plans = [
         p for p in read_plans(conn, fork) if p["purchase_date"] <= fork.isoformat()
     ]
+    if cash_accounts is not None:
+        for plan in plans:
+            plan["installments"] = [
+                row
+                for row in plan["installments"]
+                if row["id"] not in excluded_installments
+            ]
     uncovered = uncovered_plans(plans, rules)
     for p in plans:
+        if cash_accounts is not None and p["cash_account_id"] not in cash_accounts:
+            continue
         rows = p["installments"]
         candidates, signature = rule_context(p, rules, rows)
         undecided = bool(candidates) and (
@@ -661,13 +582,11 @@ def projection_inputs(
             p["projection_mode"] == "included" and not candidates
         ):
             undecided = True
-        if undecided and p["unpaid_total"]:
+        if undecided and any(row["unpaid_total"] for row in rows):
             warnings.append(
                 f"{p['description']}: 카드값 반복 규칙과 중복 여부를 확인해야 합니다. 할부 예정액은 전망에서 보류했습니다."
             )
         for row in rows:
-            if row["id"] in excluded_installments:
-                continue
             if row["unknown_cost"]:
                 warnings.append(
                     f"{p['description']} {row['number']}회차: 미확인 이자·수수료는 전망에서 빠져 있습니다."
@@ -676,10 +595,12 @@ def projection_inputs(
             if not remaining:
                 continue
             if row["due_date"] < fork.isoformat() or (
-                not include_fork and row["due_date"] == fork.isoformat()
+                cash_accounts is None and row["due_date"] == fork.isoformat()
             ):
                 warnings.append(
                     f"{p['description']} {row['number']}회차: 납부 확인 또는 예정일 조정이 필요합니다. 현금 전망에 미확인 금액이 빠져 있습니다."
+                    if cash_accounts is None
+                    else f"{row['due_date']} · {p['description']} {row['number']}회차: 지난 미납 할부 {remaining:,}원을 잔액에서 제외했습니다."
                 )
                 continue
             if undecided:

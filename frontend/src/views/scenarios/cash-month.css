@@ -1,7 +1,8 @@
 .cash-month { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.cash-month :is(input, button, a), .scenario-detail a {
+.cash-month :is(input, button, a), .scenario-detail :is(a, summary) {
   min-width: 44px; min-height: 44px; max-width: 100%;
 }
+.scenario-detail summary { line-height: 44px; }
 .cash-month a, .scenario-detail a { display: inline-flex; align-items: center; color: var(--accent); }
 .cash-month h2 { font-size: 16px; margin: 0; }
 .cash-filters { display: flex; flex-wrap: wrap; gap: 12px; }

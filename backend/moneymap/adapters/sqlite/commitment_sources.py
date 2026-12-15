@@ -58,7 +58,7 @@ def _materialized_outflows(conn, start, end):
         yield occurrence, rows[0]["description"], total, destination, bank, cards
 
 
-def candidates(conn, month):
+def candidates(conn, month, *, as_of=None):
     year, number = map(int, month.split("-"))
     if not year:
         raise DomainValidationError("조회 연도를 확인하세요")
@@ -143,7 +143,9 @@ def candidates(conn, month):
     # A materialized rule owns the historical amount, account pair and date.
     # Current rules may since have changed schedule, accounts or description.
     generated = set()
-    for occurrence, title, amount, debit, credit, cards in _materialized_outflows(conn, start, end):
+    posted_through = min(end, as_of) if as_of else end
+    outflows = _materialized_outflows(conn, start, posted_through)
+    for occurrence, title, amount, debit, credit, cards in outflows:
         generated.add(occurrence)
         add(
             "recurring_rule",
@@ -161,7 +163,10 @@ def candidates(conn, month):
             days = rule.schedule.occurrences(max(start, rule.start_date), min(end, rule.end_date or end))
             try:
                 for day in days:
-                    if (rule.last_materialized and day <= rule.last_materialized) or (
+                    if (
+                        rule.last_materialized
+                        and day <= min(rule.last_materialized, posted_through)
+                    ) or (
                         rule.id,
                         day.isoformat(),
                     ) in generated:
@@ -181,7 +186,7 @@ def candidates(conn, month):
                     raise
     # list_plans checks signatures and capacity across all purchases. Also
     # check the actual historical bills, which may differ from today's rules.
-    plans = list_plans(conn)["plans"]
+    plans = list_plans(conn, as_of)["plans"]
     included = defaultdict(int)
     for plan in plans:
         if plan["projection_mode"] == "included":

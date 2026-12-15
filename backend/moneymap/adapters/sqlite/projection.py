@@ -27,6 +27,7 @@ class ProjectionInputReader:
         *,
         allow_legacy=False,
         cash_as_of: dt.date | None = None,
+        cash_accounts=None,
         excluded_installments=(),
     ) -> ProjectionInputs:
         if not self.conn.in_transaction:
@@ -77,11 +78,11 @@ class ProjectionInputReader:
             self.conn,
             cash_as_of or fork,
             actual,
-            owned,
-            ancestor_rules=[]
+            () if cash_as_of else owned,
+            ancestor_rules=()
             if cash_as_of
             else [r for r in owned if r.scenario_id != sid],
-            include_fork=cash_as_of is not None,
+            cash_accounts=cash_accounts,
             excluded_installments=excluded_installments,
         )
         inputs = ProjectionInputs(
@@ -133,16 +134,11 @@ class ProjectionInputReader:
         for tid, items in groupby(rows, key=lambda row: row["id"]):
             postings = list(items)
             row = postings[0]
-            events.append(
-                ProjectionEvent(
-                    dt.date.fromisoformat(row["date"]),
-                    "planned_transaction",
-                    tid,
-                    row["description"],
-                    "scenario" if row["scenario_id"] == sid else "ancestor",
-                    tuple((p["account_id"], p["amount"]) for p in postings),
-                )
-            )
+            events.append(ProjectionEvent(
+                dt.date.fromisoformat(row["date"]), "planned_transaction", tid,
+                row["description"], "scenario" if row["scenario_id"] == sid else "ancestor",
+                tuple((p["account_id"], p["amount"]) for p in postings),
+            ))
         return tuple(events)
 
     def _legacy_transactions(self, sid: int, *, start=None, end=None):
@@ -192,15 +188,8 @@ class ProjectionInputReader:
             r["id"]: r["type"]
             for r in self.conn.execute("SELECT id,type FROM accounts")
         }
-        purchases = {
-            r[0]
-            for r in self.conn.execute(
-                "SELECT purchase_id FROM installment_plans WHERE exclude_from_spend=1"
-            )
-        }
-        return account_types, [
-            t for t in self._legacy_transactions(1, end=today) if t.id not in purchases
-        ]
+        purchases = {r[0] for r in self.conn.execute("SELECT purchase_id FROM installment_plans WHERE exclude_from_spend=1")}
+        return account_types, [t for t in self._legacy_transactions(1, end=today) if t.id not in purchases]
 
     def legacy_inputs(self, sid: int):
         """Only the compatibility dashboard uses the historical fork boundary."""

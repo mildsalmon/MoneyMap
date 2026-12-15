@@ -7,8 +7,11 @@ type Day = {
 };
 export type Notice = { id: number; title: string; amount: string; due_date: string; settlement_date: string | null };
 type Report = {
-  accounts: { id: number; name: string }[];
+  accounts: { id: number; name: string; path: string }[];
   scenario_name: string;
+  baseline_name: string;
+  scenario_opening_balance: string | null;
+  warnings: string[];
   scenario_id: number;
   month: string;
   as_of_date: string;
@@ -30,13 +33,16 @@ function validReport(data: Report, query: URLSearchParams, sid: number) {
   const ids = new Set(query.getAll("account_ids").map(Number));
   if (data?.scenario_id !== sid || typeof data.scenario_name !== "string" || data.month !== query.get("month") ||
     data.as_of_date !== query.get("as_of_date") || !Array.isArray(data.accounts) || !Array.isArray(data.days) ||
-    !data.accounts.every(row => validId(row?.id) && typeof row.name === "string") ||
+    typeof data.baseline_name !== "string" || !Array.isArray(data.warnings) || !data.warnings.every(item => typeof item === "string") ||
+    !data.accounts.every(row => validId(row?.id) && typeof row.name === "string" && typeof row.path === "string") ||
+    new Set(data.accounts.map(row => row.id)).size !== data.accounts.length ||
     !Array.isArray(data.account_ids) || data.account_ids.length !== ids.size ||
+    new Set(data.account_ids).size !== ids.size ||
     !data.account_ids.every(id => ids.has(id) && data.accounts.some(account => account.id === id))) return false;
   if (!ids.size) return data.days.length === 0 && data.opening_balance === null && data.baseline === null && data.scenario === null;
   const end = new Date(`${data.month}-01T00:00:00Z`);
   end.setUTCMonth(end.getUTCMonth() + 1, 0);
-  return integer(data.opening_balance) && data.days.length === end.getUTCDate() &&
+  return integer(data.opening_balance) && integer(data.scenario_opening_balance) && data.days.length === end.getUTCDate() &&
     data.days.every((row, index) => row?.date === `${data.month}-${String(index + 1).padStart(2, "0")}` &&
       [row.actual, row.confirmed, row.forecast, row.assumptions, row.balance, row.baseline_balance].every(integer) &&
       (row.date <= data.as_of_date ? integer(row.actual_close) : row.actual_close === null) &&
@@ -49,6 +55,9 @@ function validReport(data: Report, query: URLSearchParams, sid: number) {
 }
 
 export async function loadCashMonth(sid: number, query: URLSearchParams, signal: AbortSignal) {
+  if (!query.getAll("account_ids").every(id => /^\d+$/.test(id) && validId(Number(id)))) {
+    throw new Error("선택한 계정 번호를 확인하세요.");
+  }
   const data = await req<Report>(`/scenarios/${sid}/cash-month?${query}`, { signal });
   if (!validReport(data, query, sid)) throw new Error("월간 현금표 응답을 확인할 수 없습니다.");
   return data;
