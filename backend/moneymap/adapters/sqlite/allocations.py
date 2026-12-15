@@ -1,6 +1,7 @@
 import hashlib
 from collections import Counter, defaultdict
 
+from moneymap.app_services.scenarios import now
 from moneymap.domain.allocation import (
     PURPOSES,
     Target,
@@ -10,10 +11,12 @@ from moneymap.domain.allocation import (
 )
 from moneymap.domain.commitment import stage_totals
 from moneymap.domain.errors import DomainConflictError, DomainValidationError
+from moneymap.domain.installments import row_balances
 from moneymap.domain.scenario import ACTUAL_SCENARIO_ID
 
 from .commitments import confirmed_schedules
 from .common import _account_write
+from .installments import statement_costs
 from .krw_reporting import KRW_TRANSACTION
 from .salaries import salary_report
 
@@ -197,22 +200,98 @@ def source_details(conn, month):
     return destinations, expenses
 
 
-def payment_credits(conn, month):
-    # First sum split legs within each source. An installment allocation identifies
-    # the cash account rather than an individual posting, so match at that boundary.
+def generated_credits(conn, month, mapped, rows):
+    """Check the frozen destination before using any leg of an occurrence."""
     generated = Counter()
-    for plan, txn, account, posting, amount in conn.execute(
+    review = set()
+    legs = defaultdict(list)
+    for leg in conn.execute(
         f"""
-        SELECT c.id,t.id,p.account_id,p.id,p.amount FROM allocation_occurrences o
+        SELECT c.id AS plan,t.id AS txn,o.to_account_id,d.type AS destination_type,
+               p.account_id,p.id,p.amount,a.type FROM allocation_occurrences o
         JOIN commitments c ON c.id=o.commitment_id
         JOIN transactions t ON t.id=o.transaction_id
         JOIN postings p ON p.txn_id=t.id JOIN accounts a ON a.id=p.account_id
-        WHERE substr(c.due_date,1,7)=? AND p.amount<0
-          AND a.type IN ('asset','liability') AND {REPORTABLE}
+        LEFT JOIN accounts d ON d.id=o.to_account_id
+        WHERE substr(c.due_date,1,7)=? AND {REPORTABLE}
     """,
         (month,),
     ):
-        generated[plan, txn, account, posting] -= amount
+        legs[leg["plan"], leg["txn"]].append(leg)
+
+    def purposes(account, kind):
+        return ["spending"] if kind == "expense" else mapped[account]
+
+    for (plan, txn), postings in legs.items():
+        destination = postings[0]["to_account_id"]
+        debits = [leg for leg in postings if leg["amount"] > 0]
+        if {leg["account_id"] for leg in debits} != {destination}:
+            # A split confirmed after posting has no single destination in #39.
+            expected = (
+                purposes(destination, postings[0]["destination_type"])
+                if destination
+                else [p for p, row in rows.items() if plan in row["commitment_ids"]]
+            )
+            if (
+                len(debits) < 2
+                or len(expected) != 1
+                or any(
+                    purposes(leg["account_id"], leg["type"]) != expected
+                    for leg in debits
+                )
+            ):
+                review.add(plan)
+                continue
+        for leg in postings:
+            if leg["amount"] < 0 and leg["type"] in ("asset", "liability"):
+                generated[plan, txn, leg["account_id"], leg["id"]] -= leg["amount"]
+    return generated, review
+
+
+def installment_credits(conn, month):
+    """One installment alias per candidate group, regardless of the selection."""
+    credits = Counter()
+    balances = {}
+    entries = defaultdict(list)
+    for entry in conn.execute(
+        """SELECT s.commitment_id,p.cash_account_id,p.card_account_id,a.*
+        FROM commitment_sources s JOIN commitments c ON c.id=s.commitment_id
+        JOIN installments i ON i.id=s.installment_id
+        JOIN installment_plans p ON p.id=i.plan_id
+        JOIN installment_allocations a ON a.installment_id=i.id
+        WHERE substr(c.due_date,1,7)=?""",
+        (month,),
+    ):
+        plan = entry["commitment_id"]
+        entries[plan].append(entry)
+        if entry["kind"] in ("payment", "billed_payment"):
+            account = entry["cash_account_id"]
+        elif entry["kind"] in ("refund", "charge_refund"):
+            account = entry["card_account_id"]
+        else:
+            continue
+        credits[plan, entry["transaction_id"], account] += (
+            entry["amount"] + entry["interest"] + entry["fee"]
+        )
+
+    for row in conn.execute(
+        """SELECT s.commitment_id,i.principal,b.* FROM commitment_sources s
+        JOIN commitments c ON c.id=s.commitment_id JOIN installments i ON i.id=s.installment_id
+        LEFT JOIN installment_statements b ON b.installment_id=i.id AND b.effective_date=(
+            SELECT max(effective_date) FROM installment_statements
+            WHERE installment_id=i.id AND effective_date<=?)
+        WHERE substr(c.due_date,1,7)=?""",
+        (now().date().isoformat(), month),
+    ):
+        plan = row["commitment_id"]
+        statement = statement_costs(row if row["installment_id"] is not None else None)
+        balances[plan] = row_balances(row["principal"], statement, entries[plan])
+    return credits, balances
+
+
+def payment_credits(conn, month, generated, installments):
+    # First sum split legs within each source. An installment allocation identifies
+    # the cash account rather than an individual posting, so match at that boundary.
     payments = Counter()
     for plan, txn, account, posting, amount in conn.execute(
         f"""SELECT c.id,t.id,p.account_id,p.id,l.allocated_amount
@@ -227,17 +306,6 @@ def payment_credits(conn, month):
     credits = Counter()
     for (plan, txn, account, _), amount in (generated | payments).items():
         credits[plan, txn, account] += amount
-    installments = Counter()
-    for plan, txn, account, principal, interest, fee in conn.execute(
-        """SELECT c.id,a.transaction_id,p.cash_account_id,a.amount,a.interest,a.fee
-        FROM commitments c JOIN commitment_sources s ON s.commitment_id=c.id
-        JOIN installments i ON i.id=s.installment_id
-        JOIN installment_plans p ON p.id=i.plan_id
-        JOIN installment_allocations a ON a.installment_id=i.id
-        WHERE substr(c.due_date,1,7)=? AND a.kind IN ('payment','billed_payment')""",
-        (month,),
-    ):
-        installments[plan, txn, account] += principal + interest + fee
     prior = {
         (plan, txn, account): amount
         for plan, txn, account, amount in conn.execute(
@@ -250,7 +318,7 @@ def payment_credits(conn, month):
     paid = Counter()
     for key, amount in (credits | installments).items():
         paid[key[0]] += max(0, amount - prior.get(key, 0))
-    return paid
+    return paid, {(plan, txn) for plan, txn, _ in prior}
 
 
 def planned(conn, month, rows):
@@ -258,12 +326,32 @@ def planned(conn, month, rows):
     pending = Counter()
     mapped = owners(rows)
     destinations, expenses = source_details(conn, month)
-    paid = payment_credits(conn, month)
-    review = dict(conn.execute("SELECT commitment_id,version FROM allocation_review"))
+    generated, review = generated_credits(conn, month, mapped, rows)
+    installments, balances = installment_credits(conn, month)
+    paid, prior = payment_credits(conn, month, generated, installments)
+    review.update(
+        row[0] for row in conn.execute("SELECT commitment_id FROM allocation_review")
+    )
     for c in confirmed_schedules(conn, month):
         # Settlement is a second stage of the same obligation.
-        settled = stage_totals(c["allocations"])["settlement"]
-        amount = max(0, int(c["amount"]) - max(settled, paid[c["id"]]))
+        linked = stage_totals(
+            link
+            for link in c["allocations"]
+            if (c["id"], link["transaction_id"]) not in prior
+        )
+        trusted = max(linked.values())
+        held = c["id"] in review and trusted < int(c["amount"])
+        covered = trusted if held else max(linked["settlement"], paid[c["id"]])
+        amount = max(0, int(c["amount"]) - covered)
+        costs = 0
+        if not held and (bill := balances.get(c["id"])):
+            # A booked charge is already spending even before the card is paid.
+            unbooked = bill["unbooked_interest"] + bill["unbooked_fee"]
+            booked = bill["unpaid_total"] - bill["remaining"] - unbooked
+            if c["source_kind"] == "installment":
+                amount = min(amount, bill["unpaid_total"])
+            amount = max(0, amount - booked)
+            costs = min(amount, unbooked)
         purposes = [p for p, row in rows.items() if c["id"] in row["commitment_ids"]]
         if not purposes:
             accounts = destinations[c["id"]]
@@ -273,7 +361,7 @@ def planned(conn, month, rows):
             purposes = sorted(inferred)
         # The schedule account funds the outflow. It never implies a destination.
         source = mapped[c["account_id"]]
-        if review.get(c["id"]) == c["version"] and amount:
+        if held:
             status = "needs_review"
         elif len(source) > 1 or len(purposes) > 1:
             status = "pending_duplicate"
@@ -286,7 +374,9 @@ def planned(conn, month, rows):
                 amount = 0
             elif source and source[0] in ("savings", "investment"):
                 pending[source[0]] -= amount
-            pending[destination] += amount
+            costs = min(costs, amount)
+            pending["spending"] += costs
+            pending[destination] += amount - costs
         plans.append(
             dict(
                 id=c["id"],
@@ -299,15 +389,43 @@ def planned(conn, month, rows):
     return plans, pending
 
 
-def principal_payments(transactions, accounts):
+def nonprincipal_debits(conn, start, month):
+    """Card refunds and payments of already expensed charges clear debt without paying principal."""
+    excluded = Counter()
+    reversed_expenses = Counter()
+    for entry in conn.execute(
+        """SELECT a.*,p.card_account_id,d.type AS purchase_type
+        FROM installment_allocations a JOIN transactions t ON t.id=a.transaction_id
+        JOIN installments i ON i.id=a.installment_id JOIN installment_plans p ON p.id=i.plan_id
+        JOIN accounts d ON d.id=p.debit_account_id
+        WHERE t.date BETWEEN ? AND ? AND a.kind IN ('refund','charge_refund','billed_payment')""",
+        (start + "-01", month + "-31"),
+    ):
+        txn = entry["transaction_id"]
+        if entry["kind"] == "billed_payment":
+            amount = sum(
+                entry[k]
+                for k in ("interest", "fee")
+                if entry[k + "_charge_id"] is not None
+            )
+        else:
+            amount = entry["amount"] + entry["interest"] + entry["fee"]
+            if entry["kind"] == "charge_refund" or entry["purchase_type"] == "expense":
+                reversed_expenses[txn] += amount
+        excluded[txn, entry["card_account_id"]] += amount
+    return excluded, reversed_expenses
+
+
+def principal_payments(transactions, accounts, excluded, refunds):
     """Only actual reductions count. Cancel refinancing inside each transaction."""
     paid = Counter()
-    for postings in transactions.values():
-        offset = -sum(
+    for txn, postings in transactions.items():
+        offset = max(0, refunds[txn]) - sum(
             value for i, value in postings.items() if i in accounts and value < 0
         )
         for i, value in postings.items():
             if i in accounts and value > 0:
+                value = max(0, value - excluded[txn, i])
                 cancelled = min(value, offset)
                 offset -= cancelled
                 paid[i] += value - cancelled
@@ -326,6 +444,8 @@ def allocation_report(conn, month, income_basis, rounding, months):
     expense_accounts = {}
     spending = Counter()
     debts = defaultdict(lambda: defaultdict(Counter))
+    excluded, reversals = nonprincipal_debits(conn, period[0], month)
+    refunds = Counter()
     for leg in ledger(conn, period[0], month):
         posting_month = leg["month"]
         if leg["type"] == "income":
@@ -333,6 +453,8 @@ def allocation_report(conn, month, income_basis, rounding, months):
                 other[leg["id"]] -= leg["amount"]
         elif leg["type"] == "expense":
             spending[posting_month] += leg["amount"]
+            if leg["amount"] < 0:
+                refunds[leg["id"]] -= leg["amount"]
             if posting_month == month:
                 expense_accounts[leg["account_id"]] = leg["name"]
         elif leg["type"] == "liability":
@@ -343,11 +465,12 @@ def allocation_report(conn, month, income_basis, rounding, months):
         value - min(max(0, value), deposits[tid]) for tid, value in other.items()
     )
     income = salary + (extra if income_basis == "total_income" else 0)
+    refunds.subtract(reversals)
     history = {}
     for key in period:
         history[key] = targets(conn, key)
         liabilities = set(history[key]["debt_principal"]["account_ids"])
-        net[key].update(principal_payments(debts[key], liabilities))
+        net[key].update(principal_payments(debts[key], liabilities, excluded, refunds))
         monthly_actuals(history[key], net[key], spending[key])
     rows = history[month]
     plans, pending = planned(conn, month, rows)

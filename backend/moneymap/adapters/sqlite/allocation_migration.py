@@ -53,29 +53,46 @@ CREATE TRIGGER allocation_confirmed_installment AFTER INSERT ON commitment_sourc
 WHEN NEW.installment_id IS NOT NULL
 BEGIN
  INSERT INTO allocation_prior_payments
- SELECT NEW.commitment_id,a.transaction_id,p.cash_account_id,a.amount+a.interest+a.fee
+ SELECT NEW.commitment_id,a.transaction_id,
+        CASE WHEN a.kind IN ('refund','charge_refund') THEN p.card_account_id ELSE p.cash_account_id END,
+        a.amount+a.interest+a.fee
  FROM installment_allocations a JOIN installments i ON i.id=a.installment_id
  JOIN installment_plans p ON p.id=i.plan_id
- JOIN commitments c ON c.id=NEW.commitment_id
- WHERE i.id=NEW.installment_id AND c.source_kind='installment'
- AND a.kind IN ('payment','billed_payment');
+ WHERE i.id=NEW.installment_id
+ AND a.kind IN ('payment','billed_payment','refund','charge_refund');
 END;
 
 -- v18 cannot reconstruct an already detached rule or the timing of a
 -- payment against a partially confirmed installment. Wait for #39 review.
 CREATE TABLE allocation_review (
- commitment_id INTEGER PRIMARY KEY REFERENCES commitments(id) ON DELETE CASCADE,
- version INTEGER NOT NULL
+ commitment_id INTEGER PRIMARY KEY REFERENCES commitments(id) ON DELETE CASCADE
 );
 INSERT INTO allocation_review
- SELECT c.id,c.version FROM commitments c
+ SELECT c.id FROM commitments c
  WHERE (c.source_kind='recurring_rule' AND NOT EXISTS (
    SELECT 1 FROM commitment_sources s WHERE s.commitment_id=c.id AND s.rule_id IS NOT NULL
- )) OR (c.source_kind='installment' AND EXISTS (
+ )) OR EXISTS (
    SELECT 1 FROM commitment_sources s JOIN installments i ON s.installment_id=i.id
    JOIN installment_allocations a ON a.installment_id=i.id
-   WHERE s.commitment_id=c.id AND c.amount<>i.principal AND a.kind IN ('payment','billed_payment')
- ));
+   LEFT JOIN installment_statements b ON b.installment_id=i.id AND b.effective_date=(
+     SELECT max(effective_date) FROM installment_statements WHERE installment_id=i.id
+   )
+   WHERE s.commitment_id=c.id AND a.kind IN ('payment','billed_payment','refund','charge_refund')
+   -- The full bill includes costs. A partial balance may equal the original principal.
+   AND c.amount<>i.principal+coalesce(b.interest,0)-coalesce(b.cancelled_interest,0)
+                             +coalesce(b.fee,0)+coalesce(b.early_fee,0)
+ );
+
+-- A v18 installment allocation may predate confirmation. Do not use it
+-- a second time as evidence that the frozen remainder has been paid.
+INSERT INTO allocation_prior_payments
+ SELECT r.commitment_id,a.transaction_id,
+        CASE WHEN a.kind IN ('refund','charge_refund') THEN p.card_account_id ELSE p.cash_account_id END,
+        a.amount+a.interest+a.fee
+ FROM allocation_review r JOIN commitment_sources s ON s.commitment_id=r.commitment_id
+ JOIN installments i ON i.id=s.installment_id JOIN installment_plans p ON p.id=i.plan_id
+ JOIN installment_allocations a ON a.installment_id=i.id
+ WHERE a.kind IN ('payment','billed_payment','refund','charge_refund');
 
 CREATE TABLE allocation_targets (
  id INTEGER PRIMARY KEY,
