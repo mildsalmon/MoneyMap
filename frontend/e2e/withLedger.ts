@@ -2,7 +2,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { resolve } from "node:path";
-import type { Page } from "./test";
+import { test, type Page } from "./test";
 
 // The test lends this fixture its browser context for the lifetime of a private ledger.
 export async function withLedger(page: Page, db: string, mode: "mixed" | "won" | "empty", check: (api: string) => Promise<void>) {
@@ -53,3 +53,11 @@ uvicorn.run("moneymap.api:app", host="127.0.0.1", port=0, access_log=False)
     }
   }
 }
+
+// Banner tests create due rules. UI actions and direct requests must use the
+// same private ledger, independent of the size and contents of earlier tests.
+export const emptyLedgerTest = test.extend<{ ledgerApi: string }>({
+  ledgerApi: async ({ page }, use, info) => {
+    await withLedger(page, info.outputPath("ledger.db"), "empty", use);
+  },
+});

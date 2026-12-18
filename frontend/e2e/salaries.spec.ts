@@ -1,3 +1,4 @@
+import { emptyLedgerTest } from "./withLedger";
 import { test, expect } from "./test";
 
 const base = process.env.MONEYMAP_E2E_API_BASE ?? `http://127.0.0.1:${process.env.MONEYMAP_E2E_BACKEND_PORT ?? 8765}/api`;
@@ -234,7 +235,7 @@ test("390px 급여표 진입·복귀와 집계 기준은 터치 높이가 44px �
   }
 });
 
-test("자동 기장 배너에서 연결 입금을 삭제하면 실적에서 제외하고 편집 초안을 유지한다", async ({ page, request }) => {
+emptyLedgerTest("자동 기장 배너에서 연결 입금을 삭제하면 실적에서 제외하고 편집 초안을 유지한다", async ({ page, request, ledgerApi: base }) => {
   const description = "배너급여" + Date.now();
   async function account(type: string, suffix: string) {
     const response = await request.post(base + "/accounts", { data: { type, name: description + suffix } });

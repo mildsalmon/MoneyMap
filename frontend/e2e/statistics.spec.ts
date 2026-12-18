@@ -1,3 +1,4 @@
+import { emptyLedgerTest } from "./withLedger";
 import { expect, test, type Page, type Route } from "./test";
 import AxeBuilder from "@axe-core/playwright";
 import { statisticsPeriodError, statisticsPreset, readStatisticsPeriod } from "../src/views/statisticsQuery";
@@ -252,7 +253,7 @@ test("mobile long group names leave exact amounts visible", async ({ page }) => 
 });
 
 for (const entry of ["statistics", "accounts"] as const) {
-  test(`a due rule materializes once on the first ordinary screen after direct ${entry} entry`, async ({ page, request }) => {
+  emptyLedgerTest(`a due rule materializes once on the first ordinary screen after direct ${entry} entry`, async ({ page, request, ledgerApi: base }) => {
     const date = "2003-03-15";
     const description = `통계 진입 회귀 ${crypto.randomUUID()}`;
     async function accountId(type: "income" | "asset") {
