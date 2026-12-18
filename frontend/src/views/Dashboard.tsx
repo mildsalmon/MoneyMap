@@ -21,6 +21,7 @@ const FUTURE = [
 function ClosingLinks() {
   return <div className="closing-links">
     <Link to="/valuations">투자 계정 평가</Link>
+    <Link to="/net-worth">월말 순자산 비교</Link>
   </div>;
 }
 

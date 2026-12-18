@@ -13,3 +13,4 @@
 .closing-values dt { color: var(--muted); font-size: 13px; }
 .closing-values dd { margin: 6px 0 0; font-size: 20px; font-weight: 650; }
 .closing-values, .closing-source { font-variant-numeric: tabular-nums; }
+.closing-months { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(390px,100%), 1fr)); gap: 0 18px; }

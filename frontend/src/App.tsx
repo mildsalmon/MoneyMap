@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeftRight, BarChart3, Workflow, CreditCard, FolderTree, GitBranch, PenLine, Repeat, ScrollText } from "lucide-react";
 import { api } from "./api";
 import { Valuations } from "./views/Valuations";
+import { NetWorth } from "./views/NetWorth";
 import { Dashboard } from "./views/Dashboard";
 import { MoneyFlow } from "./views/MoneyFlow";
 import { Allocations } from "./views/Allocations";
@@ -54,7 +55,8 @@ export function App() {
   const salaryAlias = useMatch("/salaries");
   const onSalaries = useMatch("/transactions/salaries") !== null || !!salaryAlias;
   const onRules = useMatch("/rules/*") !== null;
-  const onClosing = useMatch("/valuations") !== null;
+  const onNetWorth = useMatch("/net-worth") !== null;
+  const onClosing = useMatch("/valuations") !== null || onNetWorth;
   const view = onClosing ? "dashboard" : onRules ? "rules" : onFlow ? "flow" : onReconciliation ? "accounts" : location.pathname.startsWith("/scenarios") ? "scenarios" : onHistory || onSalaries || /^\/transactions\/\d+\/edit$/.test(location.pathname) ? "history" : (Object.keys(paths) as View[]).find(key => paths[key] === location.pathname);
   const setView = (next: View) => navigate(paths[next]);
   const [online, setOnline] = useState(true);
@@ -175,6 +177,7 @@ export function App() {
 
         <Routes>
           <Route path="/valuations" element={<Valuations gen={gen} />} />
+          <Route path="/net-worth" element={<NetWorth gen={gen} />} />
           <Route path="/" element={<Dashboard {...viewProps} />} />
           <Route path="/money-flow" element={<MoneyFlow gen={gen} />} />
           <Route path="/statistics/allocations" element={<Allocations gen={gen} />} />
