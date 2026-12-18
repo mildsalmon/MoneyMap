@@ -190,7 +190,7 @@ export function Commitments({ gen }: { gen: number }) {
         </section>}
         {!!data.candidates.length && <section className="panel">
           <h2>이번 달 일정 후보</h2>
-          <p>원래 마감일 기준입니다. 선택한 일정만 합계에 반영합니다. 결제일은 직접 지정하세요.</p>
+          <p>원래 마감일 기준입니다. 선택한 일정만 합계에 반영합니다. 결제일은 직접 지정하세요. 통장에서 바로 납부했다면 같은 출금 분개를 납부와 현금 결제에 각각 연결하세요.</p>
           {data.candidates.map(group => <article key={group.token}>
             {group.needs_projection_decision
               ? <p>중복 보류 · <Link to="/installments">할부 관리</Link>에서 카드 청구액에 포함할지 확인하세요.</p>

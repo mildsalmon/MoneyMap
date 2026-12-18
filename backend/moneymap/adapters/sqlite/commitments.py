@@ -115,11 +115,12 @@ def _allocate(conn, command: Allocation):
                 posting["date"],
             ),
         )
-    used = sum(
-        r["allocated_amount"]
-        for r in links(conn, " WHERE l.live_posting_id=?", (command.posting_id,))
-        if not r["needs_relink"]
-    )
+    # A direct bank payment can also settle that very bill. Different bills
+    # still compete for the posting, even when linked at different stages.
+    by_bill = defaultdict(list)
+    for link in links(conn, " WHERE l.live_posting_id=?", (command.posting_id,)):
+        by_bill[link["commitment_id"]].append(link)
+    used = sum(max(stage_totals(group).values()) for group in by_bill.values())
     if used > -posting["amount"]:
         raise DomainConflictError("출금 분개 금액을 초과했습니다")
     return command.id
