@@ -27,8 +27,8 @@ async function seed(request: APIRequestContext, api: string, cash: number) {
 }
 
 function observeReads(page: Page, db: string) {
-  const dump = () => execFileSync("python3", ["-c",
-    "import sqlite3,sys;print(list(sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True).iterdump()))", db], { encoding: "utf8" });
+  const dump = () => execFileSync("uv", ["run", "--project", "../backend", "python", "-c",
+    "import pathlib,sqlite3,sys;print(list(sqlite3.connect(pathlib.Path(sys.argv[1]).as_uri()+'?mode=ro',uri=True).iterdump()))", db], { encoding: "utf8" });
   const before = dump();
   const writes: string[] = [];
   page.on("request", r => {

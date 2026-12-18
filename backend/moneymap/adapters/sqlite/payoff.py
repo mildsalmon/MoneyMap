@@ -98,7 +98,12 @@ def _check_held_plans(cash, selected, debt, dues):
         item = planned.get(held.transaction)
         if not item:
             continue
-        for day, legs in ((held.occurrence, held.postings), (item.date, item.postings)):
+        versions = ((held.occurrence, held.postings), (item.date, item.postings))
+        # A simple alias edit leaves the independently confirmed transfer intact.
+        split = any(sum(value > 0 for _, value in legs) > 1 for _, legs in versions)
+        if not held.commitment_held and not split:
+            continue
+        for day, legs in versions:
             if day not in dues and held.settlement not in dues:
                 continue
             funded = any(account in selected and value < 0 for account, value in legs)
@@ -121,7 +126,9 @@ def _schedules(conn, p, debt, dues, sources):
         AND c.source_kind IN ('manual','planned','recurring_rule')""",
         (debt, debt, p.as_of_date, p.through),
     ):
-        if row["account_id"] not in p.account_ids or row["id"] in sources.held_plans:
+        if row["account_id"] not in p.account_ids or sources.holds_commitment(
+            row["id"]
+        ):
             continue
         key = f"commitment/{row['id']}"
         # A verified alias can have several recipients. Even a partial settlement

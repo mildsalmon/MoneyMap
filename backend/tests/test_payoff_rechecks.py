@@ -4,8 +4,9 @@ import pytest
 import test_api
 from test_allocations import transfer
 from test_cash_month import add_plan, branch, freeze
+from test_cash_month import read as cash_month
+from test_commitments import card_rule, save, schedule
 from test_commitments import report as commitments
-from test_commitments import save, schedule
 from test_loans import change, link, report
 from test_payoff import read, setup, snapshot
 from test_payoff_evidence import DUE, manual, settle, statement
@@ -282,3 +283,112 @@ def test_deleted_alias_cannot_attach_to_a_new_expense_with_the_same_number(clien
     updated = read(client, url, p)
     assert updated["baseline"]["closing_balance"] == "-3"
     assert updated["baseline"]["first_shortage_date"] == DUE
+
+
+@pytest.mark.parametrize("kind", ["recurring_rule", "planned"])
+@pytest.mark.parametrize("variant", ["fee", "same_total", "settlement", "ancestor"])
+def test_split_alias_stops_review_until_separated(client, kind, variant):
+    url, p, debt, _ = setup(client)
+    day = "2026-02-12" if variant == "settlement" else DUE
+    p.update(first_due=day, regular="30", extra="0")
+    bank = p["account_ids"][0]
+    food = account(client, "식비", "expense")
+    transfer(client, food, bank, 7, START)
+    sid = int(url.split("/")[3])
+    card_rule(client, dict(cash=bank, card=debt), start_date=DUE)
+    path, plan = add_plan(client, sid, (bank, -30), (debt, 30))
+    receipt = freeze(client, bank, kind, day=day)
+    if variant == "ancestor":
+        sid = branch(client, sid)
+        url = f"/api/scenarios/{sid}/payoff-preview"
+    review = read(client, url, p)
+    key = f"commitment/{receipt['id']}"
+    assert compare_review(client, url, p, review)["baseline"]["closing_balance"] == "2"
+    principal = 26 if variant == "same_total" else 30
+    change = dict(
+        plan,
+        postings=[
+            dict(account_id=bank, amount=-principal - 4),
+            dict(account_id=debt, amount=principal),
+            dict(account_id=food, amount=4),
+        ],
+    )
+    assert client.put(path, json=change).is_success
+    before = snapshot(client)
+    index = int(day[-2:]) - 1
+    month = cash_month(client, [bank], sid, as_of_date=START)
+    assert any("보류" in text for text in month["warnings"])
+    expected = ("-30", "12") if kind == "recurring_rule" else ("0", "42")
+    assert (
+        month["days"][index]["confirmed"],
+        month["days"][index]["balance"],
+    ) == expected
+    close = cash_month(client, [bank], sid, as_of_date=day)["days"][index]
+    assert close["actual_close"] == "42"
+    assert (close["today_unsettled"], close["balance"]) == expected
+    for selection in (
+        dict(review=review["token"], replace=[key]),
+        {},
+        dict(replace=[key]),
+    ):
+        error = read(client, url, p, 400, **selection)
+        assert key in str(error) and "분개" in str(error)
+    assert snapshot(client) == before
+
+    assert client.put(path, json=dict(plan, scenario_version=3)).is_success
+    restored = compare_review(client, url, p, read(client, url, p))
+    assert restored["baseline"]["closing_balance"] == "2"
+    expense = dict(
+        plan,
+        scenario_version=4,
+        date=day,
+        description="식비",
+        postings=[dict(account_id=bank, amount=-4), dict(account_id=food, amount=4)],
+    )
+    assert client.post(path.rsplit("/", 1)[0], json=expense).is_success
+    result = compare_review(client, url, p, read(client, url, p))
+    assert result["baseline"]["closing_balance"] == "-2"
+    assert result["baseline"]["first_shortage_date"] == day
+    assert result["payoff"] == result["baseline"]
+
+
+@pytest.mark.parametrize(
+    "scope,expected",
+    [
+        ("bank", "9"),
+        ("debt", "-21"),
+        ("date", "-21"),
+        ("sibling", "9"),
+        ("single", "9"),
+    ],
+)
+def test_recurring_confirmation_survives_unrelated_or_simple_alias_edit(
+    client, scope, expected
+):
+    url, p, debt, _ = setup(client)
+    p.update(
+        first_due="2026-02-12" if scope == "date" else DUE, regular="30", extra="0"
+    )
+    bank = p["account_ids"][0]
+    source = account(client, "다른 통장", "asset") if scope == "bank" else bank
+    target = account(client, "다른 부채", "liability") if scope == "debt" else debt
+    sid = int(url.split("/")[3])
+    card_rule(client, dict(cash=source, card=target), start_date=DUE)
+    path, plan = add_plan(client, sid, (source, -30), (target, 30))
+    freeze(client, source, "recurring_rule")
+    if scope == "sibling":
+        sid = branch(client, 1)
+        url = f"/api/scenarios/{sid}/payoff-preview"
+    prior = read(client, url, p)
+    plan["postings"][0]["amount"] = -34
+    if scope == "single":
+        plan["postings"][1]["amount"] = 34
+    else:
+        plan["postings"].append(
+            dict(account_id=account(client, "식비", "expense"), amount=4)
+        )
+    assert client.put(path, json=plan).is_success
+    fresh = read(client, url, p)
+    for review in (prior, fresh):
+        result = compare_review(client, url, p, review)
+        assert result["baseline"]["closing_balance"] == expected

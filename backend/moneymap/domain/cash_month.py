@@ -10,6 +10,7 @@ from .projection import cash_shortage
 
 @dataclass(frozen=True)
 class HeldPlan:
+    commitment_held: bool
     transaction: int
     occurrence: date
     settlement: date | None
@@ -29,6 +30,10 @@ class CashSources:
     held_plans: dict[int, HeldPlan] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     alias_warnings: dict[int, str] = field(default_factory=dict)
+
+    def holds_commitment(self, key: int) -> bool:
+        plan = self.held_plans.get(key)
+        return plan is not None and plan.commitment_held
 
 
 @dataclass(frozen=True)
@@ -101,18 +106,20 @@ def bind_planned_legs(txn, postings, rows, sources, selected):
     for source in unresolved:
         key = source["commitment_id"]
         identity = source["identity"]
-        if not any(
-            alias.startswith(source["source_kind"] + "/")
-            for alias in sources.aliases[key]
-        ):
-            sources.held_plans[key] = HeldPlan(
-                transaction=txn,
-                occurrence=date.fromisoformat(source["occurrence_date"]),
-                settlement=date.fromisoformat(source["settlement_date"])
-                if source["settlement_date"]
-                else None,
-                postings=identity.postings if identity else (),
-            )
+        # A surviving primary source keeps its cash event. The unresolved
+        # alias still matters when deciding whether that event can be replaced.
+        sources.held_plans[key] = HeldPlan(
+            commitment_held=not any(
+                alias.startswith(source["source_kind"] + "/")
+                for alias in sources.aliases[key]
+            ),
+            transaction=txn,
+            occurrence=date.fromisoformat(source["occurrence_date"]),
+            settlement=date.fromisoformat(source["settlement_date"])
+            if source["settlement_date"]
+            else None,
+            postings=identity.postings if identity else (),
+        )
         affected = {source["account_id"], source["to_account_id"], target}
         if identity:
             affected.add(identity.account)
@@ -137,7 +144,7 @@ def bind_planned_legs(txn, postings, rows, sources, selected):
                 affected.add(pair[0])
         if not affected.isdisjoint(selected):
             message = f"{source['title']}: 예정 거래의 출금 계정과 원본 분개, 입금 배분을 확인하세요. 구분할 수 없는 분개 반영을 보류했습니다."
-            if key in sources.held_plans:
+            if sources.holds_commitment(key):
                 sources.warnings.append(message)
             else:
                 sources.alias_warnings[txn] = message
@@ -216,7 +223,7 @@ def settlements(records, through, as_of, selected, sources):
     )
     for record in records:
         key = record["id"]
-        if key in sources.held_plans:
+        if sources.holds_commitment(key):
             continue
         source = record["account_id"]
         target = sources.destinations.get(key)
