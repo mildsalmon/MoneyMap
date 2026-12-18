@@ -1,7 +1,10 @@
-from test_api import client, make_account
+import test_api
+from test_api import make_account
 from test_fills import fill, save
 from moneymap.adapters.sqlite import connect
 from contextlib import closing
+
+client = test_api.client
 
 path = "/api/fx/positions-month"
 
@@ -28,14 +31,10 @@ def test_month_end_price_weights_and_account_scope(client):
         client,
         fill(bank, 2, "20", "10", currency="JPY", executed_at="2026-03-01T00:00"),
     )
-    # In a standalone development branch #44 may be absent. Run the
-    # integration checks through its public API whenever it is installed.
-    integrated = "/api/valuations" in client.app.openapi()["paths"]
     mark = dict(
         account_id=bank, month="2026-02", amount="45", version=0, include_cash=True
     )
-    if integrated:
-        assert client.post("/api/valuations", json=mark).is_success
+    assert client.post("/api/valuations", json=mark).is_success
     quotes = [close("ABC", "6"), close("B", "16", "KRW")]
     missing = preview(client, bank, quotes)
     assert missing["total"] is None and all(
@@ -49,17 +48,16 @@ def test_month_end_price_weights_and_account_scope(client):
         before = list(conn.iterdump())
         result = preview(client, bank, quotes)
         assert result["total"] == "40"
-        assert result["difference"] == ("0" if integrated else None)
+        assert result["difference"] == "0"
         first = result["rows"][0]
         assert (first["won"], first["gain_won"], first["weight"]) == ("24", "4", "60")
         assert preview(client, bank, quotes) == result
         assert list(conn.iterdump()) == before
-    if integrated:
-        assert preview(client, bank, quotes, cash=None)["difference"] is None
-        assert client.post(
-            "/api/valuations", json=dict(mark, version=1, include_cash=False)
-        ).is_success
-        assert preview(client, bank, quotes)["difference"] == "-5"
+    assert preview(client, bank, quotes, cash=None)["difference"] is None
+    assert client.post(
+        "/api/valuations", json=dict(mark, version=1, include_cash=False)
+    ).is_success
+    assert preview(client, bank, quotes)["difference"] == "-5"
 
 
 def test_account_mark_includes_cash_only_once():

@@ -289,12 +289,8 @@ def positions_month(conn, preview):
             "SELECT currency,rate FROM fx_quotes WHERE rate_date=?", (day,)
         )
     }
-    manual = None
-    if conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='valuations'"
-    ).fetchone():
-        manual = conn.execute(
-            "SELECT amount,include_cash FROM valuations WHERE account_id=? AND month=?",
-            (preview.account_id, preview.month),
-        ).fetchone()
+    manual = conn.execute(
+        "SELECT amount,include_cash FROM valuations WHERE account_id=? AND month=?",
+        (preview.account_id, preview.month),
+    ).fetchone()
     return compare(holdings, preview, quotes, manual)

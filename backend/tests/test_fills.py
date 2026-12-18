@@ -1,6 +1,9 @@
 from uuid import uuid4
-from test_api import client, make_account
+import test_api
+from test_api import make_account
 from test_dividends import cash, entry
+
+client = test_api.client
 
 path = "/api/fx/fills"
 

@@ -1,7 +1,10 @@
 from uuid import uuid4
 
-from test_api import client, make_account
+import test_api
+from test_api import make_account
 from test_transaction_edit import detail
+
+client = test_api.client
 
 
 def entry(bank, **changes):
