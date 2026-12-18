@@ -16,6 +16,7 @@ import { Salaries } from "./views/Salaries";
 import { Reconciliation } from "./views/Reconciliation";
 import { Loans } from "./views/Loans";
 import { Accounts } from "./views/Accounts";
+import { PositionsMonth } from "./views/PositionsMonth";
 import { Fills } from "./views/Fills";
 import { Dividends } from "./views/Dividends";
 import { FxLedger } from "./views/FxLedger";
@@ -199,6 +200,7 @@ export function App() {
           <Route path="/accounts/reconciliation" element={<Reconciliation refresh={refresh} gen={gen} />} />
           <Route path="/accounts/reconciliation/loans" element={<Loans gen={gen} />} />
           <Route path="/accounts" element={<Accounts {...viewProps} />} />
+          <Route path="/fx/positions" element={<PositionsMonth gen={gen} />} />
           <Route path="/fx/fills" element={<Fills gen={gen} />} />
           <Route path="/fx/dividends" element={<Dividends gen={gen} />} />
           <Route path="/fx" element={<FxLedger refresh={refresh} />} />

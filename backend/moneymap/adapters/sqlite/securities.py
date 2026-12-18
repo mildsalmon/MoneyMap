@@ -265,3 +265,27 @@ def save_fill(conn, command):
 def fills(conn):
     _, rows = portfolio(conn, history=True)
     return dict(rows=rows[::-1], accounts=accounts(conn))
+
+
+def positions_month(conn, preview):
+    from moneymap.domain.positions_month import compare
+
+    if not conn.execute(ASSETS + " AND a.id=?", (preview.account_id,)).fetchone():
+        raise DomainValidationError("투자 계정을 확인하세요")
+    day = preview.day.isoformat()
+    holdings, _ = portfolio(conn, preview.account_id, day)
+    quotes = {
+        r["currency"]: r["rate"]
+        for r in conn.execute(
+            "SELECT currency,rate FROM fx_quotes WHERE rate_date=?", (day,)
+        )
+    }
+    manual = None
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='valuations'"
+    ).fetchone():
+        manual = conn.execute(
+            "SELECT amount,include_cash FROM valuations WHERE account_id=? AND month=?",
+            (preview.account_id, preview.month),
+        ).fetchone()
+    return compare(holdings, preview, quotes, manual)

@@ -82,3 +82,67 @@ test("체결 순번대로 원가를 배분하고 초과 매도의 수정을 거�
   await expect(latest).toContainText("잔량 2");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
+
+test("휴장일에만 직전 종가를 적용하고 월말 환율이 없으면 비중을 보류한다", async ({ page, request, base }) => {
+  const bank = (
+    await (await request.post(base + "/accounts", { data: { name: "주식계정", type: "asset" } })).json()
+  ).id;
+  const data = {
+    account_id: bank,
+    symbol: "ABC",
+    executed_at: "2026-02-10T09:00",
+    sequence: 1,
+    currency: "JPY",
+    version: 0,
+    request_id: crypto.randomUUID(),
+    side: "buy",
+    quantity: "2",
+    price: "5",
+    fee: "0",
+  };
+  expect((await request.post(base + "/fx/fills", { data })).ok()).toBeTruthy();
+  expect(
+    (
+      await request.post(base + "/fx/fills", {
+        data: {
+          ...data,
+          symbol: "B",
+          quantity: "1",
+          price: "14",
+          currency: "KRW",
+          request_id: crypto.randomUUID(),
+        },
+      })
+    ).ok(),
+  ).toBeTruthy();
+  const posts: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST") posts.push(new URL(r.url()).pathname);
+  });
+  await page.goto("/fx");
+  await page.getByRole("link", { name: "월말 종목 평가" }).click({ timeout: 5000 });
+  await page.getByLabel("평가 월").fill("2026-02");
+  await page.getByLabel("투자 계정").selectOption(String(bank));
+  const abc = page.getByRole("article").filter({ hasText: "ABC" });
+  const second = page.getByRole("article").filter({ hasText: "B · KRW" });
+  await abc.getByLabel("종가", { exact: true }).fill("6");
+  await abc.getByLabel("휴장일 직전 종가").check();
+  await abc.getByLabel("시세 기준일").fill("2026-02-27");
+  await second.getByLabel("종가", { exact: true }).fill("16");
+  await page.getByRole("button", { name: "평가액 비교" }).click();
+  await expect(abc).toContainText("환율 미입력");
+  await expect(second).toContainText("비중 보류");
+  expect(
+    (
+      await request.put(base + "/fx/quotes", {
+        data: { currency: "JPY", rate: "2", rate_date: "2026-02-28", source: "검산" },
+      })
+    ).ok(),
+  ).toBeTruthy();
+  await page.getByRole("button", { name: "평가액 비교" }).click();
+  await expect(abc).toContainText("비중 60%");
+  await expect(abc).toContainText("미실현손익 ₩4");
+  await expect(page.getByText("종목 합계 ₩40")).toBeVisible();
+  expect(posts.every((p) => p === "/api/fx/positions-month")).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
