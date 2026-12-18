@@ -22,6 +22,7 @@ import { FxLedger } from "./views/FxLedger";
 import { Installments } from "./views/Installments";
 import { Commitments } from "./views/Commitments";
 import { Rules } from "./views/Rules";
+import { Compound } from "./views/scenarios/Compound";
 import { Scenarios } from "./views/Scenarios";
 import { ScenarioDetail } from "./views/scenarios/ScenarioDetail";
 import { CashMonth } from "./views/scenarios/CashMonth";
@@ -79,10 +80,13 @@ export function App() {
   }, []);
 
   const onStatistics = useMatch("/statistics/*") !== null;
+  const onInput = useMatch(paths.input) !== null;
+  const onScenarioList = useMatch("/scenarios") !== null;
   const scenarioOverview = useMatch("/scenarios/:id");
   const cashMonth = useMatch("/scenarios/:id/cash-month");
-  const onScenarioReport = !!cashMonth || (!!scenarioOverview && scenarioOverview.params.id !== "archived");
-  const readOnlyEntry = view === "input" || view === "dashboard" || onRules || onHistory || onSalaries || onFlow || onStatistics || onReconciliation || view === "fx" || onScenarioReport;
+  const onScenarioReport = onScenarioList || !!cashMonth || (!!scenarioOverview && scenarioOverview.params.id !== "archived");
+  const readOnlyEntry = onInput || view === "dashboard" || onRules || onHistory || onSalaries
+    || onFlow || onStatistics || onReconciliation || view === "fx" || onScenarioReport;
   const didMaterialize = useRef(false);
   useEffect(() => {
     if (didMaterialize.current) return;
@@ -201,6 +205,7 @@ export function App() {
           <Route path="/installments" element={<Installments {...viewProps} />} />
           <Route path="/rules/commitments" element={<Commitments gen={gen} />} />
           <Route path="/rules" element={<Rules {...viewProps} />} />
+          <Route path="/scenarios/compound" element={<Compound />} />
           <Route path="/scenarios" element={<Scenarios {...viewProps} />} />
           <Route path="/scenarios/archived" element={<Scenarios {...viewProps} archived />} />
           <Route path="/scenarios/:id" element={<ScenarioDetail {...viewProps} />} />
