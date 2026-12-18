@@ -1,0 +1,15 @@
+.closing { max-width: 1120px; margin-inline: auto; overflow-wrap: anywhere; }
+.closing h1 { margin: 8px 0; }
+.closing h2 { font-size: 17px; margin: 0 0 14px; }
+.closing p { color: var(--muted); line-height: 1.65; }
+.closing .panel { padding: 20px; margin: 16px 0; background: var(--surface); border-radius: 14px; }
+.closing-fields, .closing-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(186px,100%), 1fr)); align-items: end; gap: 16px; }
+.closing-fields label { min-width: 0; display: grid; gap: 6px; font-size: 13px; }
+.closing-fields :is(input,select) { width: 100%; min-width: 0; }
+.closing :is(input,select,button,a), .closing-links a { min-height: 44px; }
+.closing :is(a, .account-history-link), .closing-links a { display: inline-flex; align-items: center; white-space: normal; max-width: 100%; color: var(--accent); }
+.closing-links, .closing-source { display: flex; gap: 8px 18px; align-items: center; flex-wrap: wrap; }
+.closing-source { justify-content: space-between; border-top: 1px solid var(--line); padding: 8px 0; }
+.closing-values dt { color: var(--muted); font-size: 13px; }
+.closing-values dd { margin: 6px 0 0; font-size: 20px; font-weight: 650; }
+.closing-values, .closing-source { font-variant-numeric: tabular-nums; }
