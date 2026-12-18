@@ -388,3 +388,26 @@ test("mobile shared editor supports IME, multiline memo, keyboard and accessible
   expect(audit.violations).toEqual([]);
   await page.screenshot({ path: testInfo.outputPath("transaction-edit-mobile.png"), fullPage: true });
 });
+
+test("화면 이동을 승인하는 순간 저장 응답이 도착해도 이동할 화면을 바꾸지 않는다", async ({ page }) => {
+  const original = makeDetail();
+  await mockEditor(page, original);
+  // Release the PUT during confirmation, before React cleans up the editor.
+  await page.evaluate(() => {
+    const fetchOriginal = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await fetchOriginal(...args);
+      if (args[1]?.method !== "PUT") return response;
+      return new Promise<Response>(resolve => {
+        window.confirm = () => { resolve(response); return true; };
+        document.documentElement.dataset.saveReady = "true";
+      });
+    };
+  });
+  await memo(page).fill("이동 직전 저장");
+  await save(page).click();
+  await expect(page.locator("html")).toHaveAttribute("data-save-ready", "true");
+  await page.locator("nav").getByRole("button", { name: "계정·개시잔액", exact: true }).click();
+  await expect(page.getByRole("button", { name: "표준 계정과목 추가" })).toBeVisible();
+  await expect(page).toHaveURL(/\/accounts$/);
+});

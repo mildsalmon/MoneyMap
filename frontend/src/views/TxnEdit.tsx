@@ -71,7 +71,11 @@ function EditSession({ initial, gen, refresh, showToast }: ViewProps & { initial
     if (promptLocation.current === blocker.location.key) return;
     promptLocation.current = blocker.location.key;
     if (window.confirm(locked ? "저장 결과가 아직 확인되지 않았습니다. 화면을 떠날까요?" : "저장하지 않은 변경사항을 버리고 이동할까요?")) {
-      allowExit.current = true; blocker.proceed();
+      // A save can resolve between accepting the prompt and effect cleanup.
+      // Still refresh the ledger, but give navigation to the chosen destination.
+      alive.current = false;
+      allowExit.current = true;
+      blocker.proceed();
     } else blocker.reset();
   }, [blocker, locked]);
   useEffect(() => {
