@@ -15,8 +15,18 @@ import {
 
 type Dividend = Entry & { day: string; gross: string; tax: string };
 type Row = Dividend &
-  RecordFields & { net: string; difference: string | null; won: string | null; rate: string | null };
-type Report = { accounts: Asset[]; rows: Row[]; totals: { month: string; currency: string; net: string }[] };
+  RecordFields & {
+    net: string;
+    difference: string | null;
+    difference_won: string | null;
+    won: string | null;
+    rate: string | null;
+  };
+type Report = {
+  accounts: Asset[];
+  rows: Row[];
+  totals: { month: string; currency: string; gross: string; tax: string; fee: string; net: string }[];
+};
 const blank = (): Dividend => ({
   account_id: 0,
   symbol: "",
@@ -42,7 +52,10 @@ export function Dividends({ gen }: { gen: number }) {
     <section className="fx-ledger reconciliation">
       <Link to="/fx">외화 원장으로</Link>
       <h1>배당 대조</h1>
-      <p>명세는 입금일 기준입니다. 실제 거래는 따로 기장하고, 같은 계정과 통화의 입금 분개를 선택하세요.</p>
+      <p>
+        명세는 입금일 기준입니다. 실제 거래는 따로 기장하고, 같은 계정에서 명세 통화 또는 원화로 입금된 분개를
+        선택하세요. 원화로 정산한 외화 배당은 입금일 확정 환율로 대조합니다.
+      </p>
       {report.error && (
         <p role="alert">
           {report.error} <button onClick={report.reload}>다시 조회</button>
@@ -107,7 +120,9 @@ export function Dividends({ gen }: { gen: number }) {
         {!report.data?.rows.length && <p>등록한 배당이 없습니다.</p>}
         {report.data?.totals.map((t) => (
           <p key={t.month + t.currency}>
-            {t.month} · {t.currency} {fmtMoney(BigInt(t.net), t.currency)}
+            {t.month} · {t.currency} · 세전 {fmtMoney(BigInt(t.gross), t.currency)} · 세금{" "}
+            {fmtMoney(BigInt(t.tax), t.currency)} · 비용 {fmtMoney(BigInt(t.fee), t.currency)} · 실수령{" "}
+            {fmtMoney(BigInt(t.net), t.currency)}
           </p>
         ))}
         {report.data?.rows.map((row) => {
@@ -122,6 +137,12 @@ export function Dividends({ gen }: { gen: number }) {
               </p>
               <Evidence row={row} />
               {row.difference !== null && <strong> · 차이 {money(row.difference)}</strong>}
+              {row.actual_currency === "KRW" && row.currency !== "KRW" && (
+                <strong>
+                  {" "}
+                  · 원화 차이 {row.difference_won === null ? "계산 보류" : fmtWon(BigInt(row.difference_won))}
+                </strong>
+              )}
               {row.currency !== "KRW" && (
                 <p>
                   {row.won === null ? (

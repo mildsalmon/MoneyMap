@@ -20,6 +20,7 @@ export type Entry = {
 export type RecordFields = LinkKey & {
   id: number;
   actual: string | null;
+  actual_currency: string | null;
   needs_relink: boolean;
   name: string;
   description: string | null;
@@ -33,12 +34,14 @@ export function linked(row: RecordFields) {
 }
 
 export function Evidence({ row }: { row: RecordFields & { currency: string; account_id: number } }) {
-  if (row.actual === null) return <span>{row.needs_relink ? "원거래 변경 · 재연결 필요" : "미연결"}</span>;
+  if (row.actual === null || !row.actual_currency)
+    return <span>{row.needs_relink ? "원거래 변경 · 재연결 필요" : "미연결"}</span>;
   return (
     <Link
       to={"/transactions?start=" + row.linked_day + "&end=" + row.linked_day + "&account_id=" + row.account_id}
     >
-      #{row.transaction_id} · {row.linked_day} {row.description} {fmtMoney(BigInt(row.actual), row.currency)}
+      #{row.transaction_id} · {row.linked_day} {row.description}{" "}
+      {fmtMoney(BigInt(row.actual), row.actual_currency)}
     </Link>
   );
 }
@@ -118,7 +121,7 @@ export function CashPicker({
       : Promise.resolve([]),
   );
   const rows = (options.data ?? []).filter(
-    (p) => p.currency === entry.currency && BigInt(p.amount) > 0n === inflow,
+    (p) => (p.currency === entry.currency || p.currency === "KRW") && BigInt(p.amount) > 0n === inflow,
   );
   return (
     <>

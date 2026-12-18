@@ -82,3 +82,12 @@ def test_cash_link_uses_a_single_live_leg_and_checks_direction(client):
     assert client.delete("/api/transactions/" + str(link["transaction_id"])).is_success
     last = client.get(path).json()["rows"][0]
     assert last["needs_relink"] and last["remaining"] == "4"
+
+
+def test_won_cash_reference_does_not_change_foreign_cost(client):
+    bank = make_account(client, "투자", "asset")
+    link = cash(client, bank, -27000)
+    save(client, fill(bank, 1, "2", "9", currency="USD", fee="200", link=link))
+    (row,) = client.get(path).json()["rows"]
+    assert row["actual"] == "-27000" and row["actual_currency"] == "KRW"
+    assert row["currency"] == "USD" and row["cost"] == "20"

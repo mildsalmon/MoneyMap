@@ -62,7 +62,7 @@ def _validate_link(conn, command, day, sign):
     if (
         leg["account_id"] != command.account_id
         or leg["amount"] * sign <= 0
-        or leg["currency"] != command.currency
+        or leg["currency"] not in {command.currency, "KRW"}
         or (day and leg["date"] != day)
     ):
         raise DomainValidationError(
@@ -148,7 +148,7 @@ def save_dividend(conn, command):
 
 def records(conn, table, order, where="", args=()):
     for record in conn.execute(
-        f"""SELECT e.*,a.name,t.date linked_day,t.description,p.amount actual
+        f"""SELECT e.*,a.name,t.date linked_day,t.description,p.amount actual,p.currency actual_currency
         FROM {table} e JOIN accounts a ON a.id=e.account_id
         LEFT JOIN transactions t ON t.id=e.transaction_id AND t.posted=1 AND t.scenario_id=1 AND t.edit_version=e.transaction_version
         LEFT JOIN postings p ON p.id=e.live_posting_id AND p.txn_id=t.id
@@ -169,13 +169,17 @@ def dividends(conn):
         (q["currency"], q["rate_date"]): q["rate"]
         for q in conn.execute("SELECT * FROM fx_quotes")
     }
-    totals = defaultdict(int)
+    totals = defaultdict(lambda: dict(gross=0, tax=0, fee=0, net=0))
     rows = []
     for row in records(conn, "dividends", "e.day DESC,e.id DESC"):
         currency = row["currency"]
         rate = "1" if currency == "KRW" else quotes.get((currency, row["day"]))
         net = row["gross"] - row["tax"] - int(row["fee"])
-        totals[row["day"][:7], currency] += net
+        month = totals[row["day"][:7], currency]
+        month["gross"] += row["gross"]
+        month["tax"] += row["tax"]
+        month["fee"] += int(row["fee"])
+        month["net"] += net
         value = (
             round_won(net * Fraction(rate) / 10 ** MINOR_UNITS[currency])
             if rate
@@ -188,7 +192,12 @@ def dividends(conn):
             rate=rate,
             won=str(value) if value is not None else None,
             difference=str(int(row["actual"]) - net)
-            if row["actual"] is not None
+            if row["actual_currency"] == currency
+            else None,
+            difference_won=str(int(row["actual"]) - value)
+            if currency != "KRW"
+            and row["actual_currency"] == "KRW"
+            and value is not None
             else None,
         )
         rows.append(row)
@@ -196,8 +205,8 @@ def dividends(conn):
         rows=rows,
         accounts=accounts(conn),
         totals=[
-            dict(month=m, currency=c, net=str(n))
-            for (m, c), n in sorted(totals.items(), reverse=True)
+            dict(month=m, currency=c, **{k: str(v) for k, v in amounts.items()})
+            for (m, c), amounts in sorted(totals.items(), reverse=True)
         ],
     )
 
