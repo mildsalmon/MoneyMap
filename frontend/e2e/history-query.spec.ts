@@ -329,3 +329,26 @@ test("real delete response loss keeps uncertainty even if reread shows no row", 
     expect(deletes).toBe(1);
   } finally { await request.delete(`${base}/transactions/${txns[0].id}`); }
 });
+
+test("거래 내역의 기본 주소를 정리할 때 처음 입력한 시작일을 유지한다", async ({ page }) => {
+  await mockHistory(page, []);
+  // Enter a date on the first render, before the router replaces the bare URL.
+  await page.addInitScript(() => {
+    const observer = new MutationObserver(() => {
+      const input = document.querySelector<HTMLInputElement>("#history-start");
+      if (!input) return;
+      observer.disconnect();
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(input, "2005-03-15");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  });
+  await page.goto("/transactions");
+  await expect(page).toHaveURL(url => url.searchParams.get("page") === "1");
+  await expect(page.locator(".history-empty")).toBeVisible();
+  await expect(page.getByLabel("시작일", { exact: true })).toHaveValue("2005-03-15");
+  await page.getByLabel("종료일", { exact: true }).fill("2005-03-15");
+  await submit(page).click();
+  await expect(page).toHaveURL(url => url.searchParams.get("start") === "2005-03-15" && url.searchParams.get("end") === "2005-03-15");
+});
