@@ -5,9 +5,6 @@
 import { expect, test, type Page } from "./test";
 import { withLedger } from "./withLedger";
 
-const API_BASE = (process.env.MONEYMAP_E2E_API_BASE
-  ?? `http://127.0.0.1:${process.env.MONEYMAP_E2E_BACKEND_PORT ?? "8765"}/api`).replace(/\/+$/, "");
-
 function field(page: Page, label: string) {
   return page.locator(`.field:has(label:text-is("${label}"))`).locator("input, select");
 }
@@ -39,10 +36,15 @@ async function createChildCategory(page: Page, parent: string, name: string) {
   await expect(page.locator("table.ledger")).toContainText(name);
 }
 
-// 주의: 두 테스트는 같은 DB를 공유한다 (webServer 1회 기동, 파일 순서 실행).
-// 스킵 테스트가 먼저 — 거래가 없는 상태여야 성립하기 때문.
+// Account creation, retries and seed assertions must also work when run alone.
+// Keep this ledger independent of the hundreds of accounts created by other specs.
+const accountTest = test.extend<{ accountLedger: { page: Page; api: string } }>({
+  accountLedger: async ({ page }, use, info) => {
+    await withLedger(page, info.outputPath("account.db"), "empty", api => use({ page, api }));
+  },
+});
 
-test("개시잔액이 0원이어도 '기록'으로 확인하고 진입할 수 있다", async ({ page }) => {
+accountTest("개시잔액이 0원이어도 '기록'으로 확인하고 진입할 수 있다", async ({ accountLedger: { page } }) => {
   await page.goto("/");
   await expect(page.getByText("장부를 시작해볼까요?")).toBeVisible();
 
@@ -70,7 +72,7 @@ test("개시잔액이 0원이어도 '기록'으로 확인하고 진입할 수 �
   await expect(page.getByText("보관된 계정")).toBeHidden();
 });
 
-test("그룹(대분류) 계정은 거래 입력에서 선택 불가 (D24)", async ({ page }) => {
+accountTest("그룹(대분류) 계정은 거래 입력에서 선택 불가 (D24)", async ({ accountLedger: { page } }) => {
   await page.goto("/");
   await nav(page, "계정·개시잔액").click();
   await createRootCategory(page, "자산", "은행묶음");
@@ -88,7 +90,9 @@ test("그룹(대분류) 계정은 거래 입력에서 선택 불가 (D24)", asyn
   await expect(pay.getByRole("radio", { name: /카카오뱅크$/ })).toBeEnabled();
 });
 
-test("개시잔액 상태 조회가 실패해도 계정 계층과 재시도는 유지된다", async ({ page }) => {
+accountTest("개시잔액 상태 조회가 실패해도 계정 계층과 재시도는 유지된다", async ({ accountLedger: { page, api } }) => {
+  const created = await page.request.post(`${api}/accounts`, { data: { name: "빈통장", type: "asset" } });
+  expect(created.status()).toBe(201);
   await page.route("**/api/opening-balances", (route) => route.fulfill({
     status: 503,
     contentType: "application/json",
@@ -105,7 +109,7 @@ test("개시잔액 상태 조회가 실패해도 계정 계층과 재시도는 �
   await expect(page.locator("tr.account-row", { hasText: "빈통장" }).getByRole("button", { name: "0원으로 확인" })).toBeVisible();
 });
 
-test("표준 시드 후 그룹 아래 소분류를 추가하고 그 소분류로 기장한다", async ({ page }) => {
+accountTest("표준 시드 후 그룹 아래 소분류를 추가하고 그 소분류로 기장한다", async ({ accountLedger: { page } }) => {
   await page.goto("/");
   await nav(page, "계정·개시잔액").click();
   await page.getByRole("button", { name: "표준 계정과목 추가" }).click();
@@ -127,7 +131,9 @@ test("표준 시드 후 그룹 아래 소분류를 추가하고 그 소분류로
   await expect(page.locator("table.ledger", { hasText: "이번 달 지출" })).toContainText("야식");
 });
 
-test("마이너스통장 개시잔액은 대시보드에서만 부채로 보고된다", async ({ page }) => {
+accountTest("마이너스통장 개시잔액은 대시보드에서만 부채로 보고된다", async ({ accountLedger: { page, api } }) => {
+  const seed = await page.request.post(`${api}/accounts/seed-standard`);
+  expect(seed.status()).toBe(200);
   await page.goto("/");
   await nav(page, "계정·개시잔액").click();
   await createChildCategory(page, "입출금통장", "케이뱅크");
@@ -168,7 +174,7 @@ test("마이너스통장 개시잔액은 대시보드에서만 부채로 보고�
   const openingGate = new Promise<void>(resolve => { releaseOpening = resolve; });
   await page.route("**/api/accounts/*/opening-balance", async (route) => {
     await openingGate;
-    await route.continue();
+    await route.fallback(); // Let withLedger route the delayed write to this test’s API.
   });
   try {
     await row.getByRole("button", { name: "기록", exact: true }).click();
@@ -185,11 +191,11 @@ test("마이너스통장 개시잔액은 대시보드에서만 부채로 보고�
   await expect(dashboardRow).toContainText("부채 · 마이너스 사용 중");
   await expect(dashboardRow).toContainText("-123,456");
 
-  const accountResponse = await page.request.get(`${API_BASE}/accounts`);
+  const accountResponse = await page.request.get(`${api}/accounts`);
   const accounts = await accountResponse.json();
   const overdraftId = accounts.find((account: { name: string }) => account.name === "케이뱅크").id;
   const incomeId = accounts.find((account: { name: string }) => account.name === "급여").id;
-  const repayment = await page.request.post(`${API_BASE}/transactions`, {
+  const repayment = await page.request.post(`${api}/transactions`, {
     data: {
       date: new Date().toISOString().slice(0, 10),
       description: "마이너스통장 상환",
@@ -207,9 +213,9 @@ test("마이너스통장 개시잔액은 대시보드에서만 부채로 보고�
   // 빈 그룹은 숨기고, 상환된 마이너스통장은 자산 표에 0원으로 남는다.
   await expect(page.locator("table.ledger tr", { hasText: "신용카드" })).toHaveCount(0);
   await expect(page.getByRole("table", { name: "자산 잔액", exact: true }).getByRole("row").filter({ hasText: "케이뱅크" })).toContainText("0");
-  await page.request.delete(`${API_BASE}/transactions/${(await repayment.json()).id}`);
+  await page.request.delete(`${api}/transactions/${(await repayment.json()).id}`);
 
-  // 다음 공유 DB 테스트의 순자산을 변경하지 않도록 개시 거래를 되돌린다.
+  // 개시 거래를 취소하면 다시 0원 확인이 가능하다.
   await nav(page, "계정·개시잔액").click();
   await page.locator("tr.account-row", { hasText: "케이뱅크" }).getByRole("button", { name: "기록 취소" }).click();
   await expect(page.locator("tr.account-row", { hasText: "케이뱅크" })).toContainText("0원으로 확인");
