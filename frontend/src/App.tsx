@@ -10,6 +10,7 @@ import { Statistics } from "./views/Statistics";
 import { TxnInput } from "./views/TxnInput";
 import { TxnEdit } from "./views/TxnEdit";
 import { History, useHistoryDeletion } from "./views/History";
+import { Projects } from "./views/Projects";
 import { Salaries } from "./views/Salaries";
 import { Reconciliation } from "./views/Reconciliation";
 import { Loans } from "./views/Loans";
@@ -48,7 +49,8 @@ export function App() {
   const paths: Record<View, string> = { dashboard: "/", statistics: "/statistics", flow: "/money-flow", input: "/transactions/new", history: "/transactions", accounts: "/accounts", rules: "/rules", scenarios: "/scenarios", fx: "/fx", installments: "/installments" };
   const onReconciliation = useMatch("/accounts/reconciliation/*") !== null;
   const onFlow = useMatch("/money-flow/*") !== null;
-  const onHistory = useMatch("/transactions") !== null;
+  const projects = useMatch("/transactions/projects");
+  const onHistory = useMatch("/transactions") !== null || !!projects;
   const salaryAlias = useMatch("/salaries");
   const onSalaries = useMatch("/transactions/salaries") !== null || !!salaryAlias;
   const onRules = useMatch("/rules/*") !== null;
@@ -179,6 +181,7 @@ export function App() {
           <Route path="/salaries" element={<Salaries gen={gen} />} />
           <Route path="/statistics" element={<Statistics {...viewProps} />} />
           <Route path="/money-flow/history" element={<History {...viewProps} deletion={historyDeletion} readOnly />} />
+          <Route path="/transactions/projects" element={<Projects />} />
           <Route path="/transactions/salaries" element={<Salaries gen={gen} />} />
           <Route path="/transactions/new" element={<TxnInput {...viewProps} />} />
           <Route path="/transactions/:id/edit" element={<TxnEdit {...viewProps} />} />

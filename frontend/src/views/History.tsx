@@ -188,6 +188,7 @@ function HistorySession({ readOnly, gen, refresh, showToast, accounts, tags, tag
     <h1 id="history-title" tabIndex={-1}>거래 내역</h1>
     {!readOnly && <Link className="history-salary-link" to={salaryLink()}>월별 급여표</Link>}
     {readOnly && <Link to={{ pathname: "/transactions", search: location.search }}>일반 거래 내역에서 정정하기</Link>}
+    {!readOnly && <> · <Link className="history-salary-link" to="/transactions/projects">목돈 프로젝트</Link></>}
     <div className="history-presets" aria-label="빠른 기간 선택">{presets.map(([value, label]) => {
       const dates = historyPreset(value);
       const samePending = pending && dates.start === applied?.start && dates.end === applied?.end && draft.tag === applied?.tag && draft.accountId === applied?.accountId && draft.accountScope === applied?.accountScope;
