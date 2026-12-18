@@ -45,3 +45,40 @@ test("배당을 입금에 연결하고 명세만 정정한다", async ({ page, r
   expect(posts).toEqual(["/api/fx/dividends", "/api/fx/dividends"]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
+
+test("체결 순번대로 원가를 배분하고 초과 매도의 수정을 거절한다", async ({ page, request, base }) => {
+  const bank = (
+    await (await request.post(base + "/accounts", { data: { name: "개인투자", type: "asset" } })).json()
+  ).id;
+  await page.goto("/fx");
+  await page.getByRole("link", { name: "종목 체결" }).click({ timeout: 5000 });
+  async function enter(seq: number, quantity: string, price: string, fee: string, side: string) {
+    await page.getByLabel("투자 계정").selectOption(String(bank));
+    await page.getByLabel("종목 코드").fill("ETF");
+    await page.getByLabel("체결 시각").fill("2026-03-01T09:01");
+    await page.getByLabel("순번").fill(String(seq));
+    if (seq === 1) await page.getByLabel("현금 결제일").fill("2026-03-05");
+    await page.getByLabel("구분").selectOption(side);
+    await page.getByLabel("수량").fill(quantity);
+    await page.getByLabel("단가").fill(price);
+    await page.getByLabel("수수료").fill(fee);
+    await page.getByRole("button", { name: "체결 저장" }).click();
+    await expect(page.getByRole("article")).toHaveCount(seq);
+  }
+  await enter(1, "2", "9", "2", "buy");
+  await expect(page.getByLabel("현금 결제일")).toHaveValue(
+    (await page.getByLabel("체결 시각").inputValue()).slice(0, 10),
+  );
+  await enter(2, "1", "10", "0", "buy");
+  await enter(3, "1", "14", "1", "sell");
+  await page.reload();
+  const latest = page.getByRole("article").first();
+  await expect(latest).toContainText("잔량 2 · 잔여 원가 20 · 평단 10");
+  await expect(latest).toContainText("실현손익 3");
+  await latest.getByRole("button").click();
+  await page.getByLabel("수량").fill("4");
+  await page.getByRole("button", { name: "체결 저장" }).click();
+  await expect(page.getByRole("alert")).toContainText("보유 수량");
+  await expect(latest).toContainText("잔량 2");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});

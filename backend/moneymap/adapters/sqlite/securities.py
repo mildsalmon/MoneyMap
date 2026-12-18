@@ -6,6 +6,7 @@ from fractions import Fraction
 
 from moneymap.domain.errors import DomainConflictError, DomainValidationError
 from moneymap.domain.fx import round_won
+from moneymap.domain.fills import Holding, display
 from moneymap.domain.money import MINOR_UNITS
 from .common import _account_write
 
@@ -91,6 +92,12 @@ def _save(conn, table, command, fields, sign, day=None, check=None):
         ).fetchone()
         if owner and owner[0] != command.id:
             raise DomainConflictError("이미 연결한 분개입니다")
+        if posting is not None:
+            other = "fills" if table == "dividends" else "dividends"
+            if conn.execute(
+                f"SELECT 1 FROM {other} WHERE live_posting_id=?", (posting,)
+            ).fetchone():
+                raise DomainConflictError("이미 다른 투자 기록에 연결한 분개입니다")
         fields.update(
             account_id=command.account_id,
             symbol=command.symbol,
@@ -193,3 +200,68 @@ def dividends(conn):
             for (m, c), n in sorted(totals.items(), reverse=True)
         ],
     )
+
+
+def migrate_fills(conn):
+    conn.execute("""CREATE TABLE fills(
+        id INTEGER PRIMARY KEY, version INTEGER NOT NULL CHECK(version>0),
+        account_id INTEGER NOT NULL REFERENCES accounts(id), symbol TEXT NOT NULL,
+        currency TEXT NOT NULL, executed_at TEXT NOT NULL, sequence INTEGER NOT NULL CHECK(sequence>0),
+        side TEXT NOT NULL CHECK(side IN ('buy','sell')), quantity TEXT NOT NULL, price TEXT NOT NULL,
+        fee INTEGER NOT NULL CHECK(fee>=0), transaction_id INTEGER, transaction_version TEXT, posting_id INTEGER,
+        live_posting_id INTEGER UNIQUE REFERENCES postings(id) ON DELETE SET NULL
+    )""")
+    conn.execute("CREATE INDEX fills_by_time ON fills(account_id,executed_at,sequence)")
+
+
+def portfolio(conn, account=None, through=None, *, history=False):
+    holdings = defaultdict(Holding)
+    rows = []
+    where, args = ("", ())
+    if account:
+        where, args = (
+            "WHERE e.account_id=? AND e.executed_at<=?",
+            (account, through + "T23:59:59"),
+        )
+    previous = {}
+    for row in records(conn, "fills", "e.executed_at,e.sequence,e.id", where, args):
+        key = row["account_id"], row["symbol"], row["currency"]
+        order = row["executed_at"], row["sequence"]
+        if previous.get(key) == order:
+            raise DomainConflictError("같은 종목과 체결 시각에 이미 사용한 순번입니다")
+        previous[key] = order
+        holding = holdings[key]
+        realized = holding.apply(row)
+        if history:
+            row.update(
+                remaining=display(holding.quantity),
+                cost=display(holding.cost),
+                average=display(holding.cost / holding.quantity)
+                if holding.quantity
+                else None,
+                realized=display(realized),
+                cumulative=display(holding.realized),
+            )
+            rows.append(row)
+    return holdings, rows
+
+
+def save_fill(conn, command):
+    fields = {
+        k: getattr(command, k)
+        for k in ("executed_at", "sequence", "quantity", "price", "side")
+    }
+    # Corrections can change accounts and instruments. Revalidate both old and new streams.
+    return _save(
+        conn,
+        "fills",
+        command,
+        fields,
+        1 if command.side == "sell" else -1,
+        check=portfolio,
+    )
+
+
+def fills(conn):
+    _, rows = portfolio(conn, history=True)
+    return dict(rows=rows[::-1], accounts=accounts(conn))

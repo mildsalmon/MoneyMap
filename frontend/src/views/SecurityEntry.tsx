@@ -196,6 +196,7 @@ export function useStatement<T extends Entry>(path: string, blank: () => T, gen:
       if (!receipt.id || receipt.version !== draft.version + 1) throw new Error();
       replace(blank());
       setRevision((v) => v + 1);
+      return true;
     } catch (e) {
       setError(
         e instanceof ApiError
