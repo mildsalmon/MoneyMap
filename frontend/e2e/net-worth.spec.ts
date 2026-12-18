@@ -28,7 +28,8 @@ test("월말 부분합과 평가 누락을 표시하고 정정한 평가의 증�
     await page.getByLabel("기준월").fill("2025-12");
     await page.getByLabel("비교월").fill("2026-01");
     await page.getByRole("button", { name: "두 달 비교" }).click();
-    await expect(page.getByText("순자산 부분합").locator("..")).toContainText("₩70");
+    const closing = page.locator("section").filter({ has: page.getByRole("heading", { name: "2026-01-31 마감" }) });
+    await expect(closing.getByText("순자산 부분합", { exact: true }).locator("..")).toContainText("₩70");
     await page.getByRole("link", { name: "평가 입력" }).click();
     await page.getByLabel("월말 평가액 (원)").fill("45");
     await page.getByRole("button", { name: "평가액 저장" }).click();
