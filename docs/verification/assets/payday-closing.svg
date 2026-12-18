@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 625" role="img" aria-labelledby="title desc">
+<title id="title">급여를 받고 원리금을 낸 뒤의 월말 검산</title>
+<desc id="desc">기초 통장 잔액은 0원이며 다른 거래가 없는 경우입니다. 실제 거래부터 월말 검산까지 네 단계입니다.</desc>
+<rect width="500" height="625" rx="18" fill="#f4f2fb"/>
+<g font-family="Pretendard, Apple SD Gothic Neo, Malgun Gothic, sans-serif" fill="#24213d">
+<g transform="translate(16 17)">
+<rect width="468" height="120" fill="#fff" rx="12" stroke="#d1cbe4"/>
+<text x="18" y="30" font-size="17" fill="#5638b5" font-weight="700">01　실제 거래</text>
+<text x="18" y="65" font-size="19" font-weight="700">급여 입금 100원  ·  원리금 출금 10원</text>
+<text x="18" y="96" font-size="16">원금 8원과 이자 2원을 한 거래에 기록합니다.</text>
+<path d="M234 124v24m-7-8 7 8 7-8" stroke="#6246b0" stroke-width="2.5" fill="none"/></g>
+<g transform="translate(16 173)">
+<rect width="468" height="120" fill="#fff" rx="12" stroke="#d1cbe4"/>
+<text x="18" y="30" font-size="17" fill="#5638b5" font-weight="700">02　근거 연결</text>
+<text x="18" y="65" font-size="19" font-weight="700">급여 명세  ·  대출 계약  ·  납부 일정</text>
+<text x="18" y="96" font-size="16">같은 출금 분개를 납부와 현금 결제에 연결합니다.</text>
+<path d="M234 124v24m-7-8 7 8 7-8" stroke="#6246b0" stroke-width="2.5" fill="none"/></g>
+<g transform="translate(16 329)">
+<rect width="468" height="120" fill="#fff" rx="12" stroke="#d1cbe4"/>
+<text x="18" y="30" font-size="17" fill="#5638b5" font-weight="700">03　월급 배분</text>
+<text x="18" y="65" font-size="19" font-weight="700">실수령 100 − 원금 8 − 소비 2 = 잔여 90원</text>
+<text x="18" y="96" font-size="16">대출 계약에서 확인한 원금을 다시 더하지 않습니다.</text>
+<path d="M234 124v24m-7-8 7 8 7-8" stroke="#6246b0" stroke-width="2.5" fill="none"/></g>
+<g transform="translate(16 485)">
+<rect width="468" height="120" fill="#fff" rx="12" stroke="#d1cbe4"/>
+<text x="18" y="30" font-size="17" fill="#5638b5" font-weight="700">04　월말 검산</text>
+<text x="18" y="65" font-size="19" font-weight="700">통장 90원  ·  부채 8원 감소  ·  미결제 0원</text>
+<text x="18" y="96" font-size="16">전액 결제한 회차는 앞으로의 예상 출금에서 빠집니다.</text>
+</g>
+</g></svg>

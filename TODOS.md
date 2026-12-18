@@ -1,60 +1,22 @@
 # TODOS
 
-## 계정·원장
+## 월급부터 월말 결산까지
 
-### 계정 행 작업을 오버플로 메뉴로 정리
+[상위 이슈 #37](https://github.com/mildsalmon/MoneyMap/issues/37)의 하위 기능 16개를 [화면별 검증표](docs/verification/payday-closing.md)에 정리했다. 리뷰와 병합 상태는 GitHub에서 확인한다.
 
-**What:** 계정별 `소분류`·`그룹으로/해제`·`설정`·`보관` 작업을 핵심 작업 하나와 오버플로 메뉴로 재구성한다.
-
-**Why:** 계정 수가 늘수록 반복되는 버튼 테두리가 잔액·개시잔액보다 먼저 읽히고, 모바일 표의 작업 열 폭도 과도하게 커진다.
-
-**Context:** 이번 디자인 리뷰에서 복원 가능한 `보관`을 중립색으로 바꿔 위험 신호 오용은 제거했다. 다음 단계는 hover에 의존하지 않고 키보드·터치·스크린리더에서 동일하게 열리는 메뉴 패턴과 기본 작업 우선순위를 정하는 것이다.
-
-**Effort:** M
-**Priority:** P3
-**Depends on:** v1 사용 후 계정별 작업 빈도 확인
-
-### 계정 subtree 드래그 시각 보강
-
-**What:** 그룹 계정 이동 중 함께 움직이는 subtree의 배경 강조와 정교한 drop animation을 추가한다.
-
-**Why:** 깊은 계층에서 어떤 후손 행이 이동 블록에 포함되는지 더 빠르게 인식하게 한다.
-
-**Context:** 계정 순서 변경 v1은 계정명·경로 drag overlay와 명시적인 삽입선, 키보드·모바일 이동 버튼을 제공한다. 정확성과 접근성에는 충분하므로 subtree 전체 배경 강조와 drop animation은 실제 사용에서 이동 범위가 헷갈린다는 피드백이 있을 때만 추가한다. `prefers-reduced-motion`과 100~150ms 기능성 모션 범위를 유지하고 브라우저별 table 렌더링을 E2E로 확인한다.
-
-**Effort:** S
-**Priority:** P3
-**Depends on:** 계정 순서 변경 v1 출시 후 실제 사용성 확인
-
-## 접근성
-
-### 컴팩트 클릭 영역 점검
-
-**What:** 원장 표의 컴팩트 버튼과 체크박스 클릭 영역을 제품 전체에서 점검한다.
-
-**Why:** 데스크톱 밀도를 유지한 24~28px 높이의 행 작업은 터치 환경에서 오조작 가능성이 있다.
-
-**Context:** 2026-08-19 디자인 리뷰에서 `--muted`와 `--faint`는 WCAG AA 대비로 상향했고 모바일 주 작업 버튼은 44px로 확장했다. 남은 범위는 가로 스크롤 안의 컴팩트 행 작업이다.
-
-**Effort:** M
-**Priority:** P3
-**Depends on:** 마이너스통장 UI 디자인 리뷰
-
-## 아키텍처
-
-### 전 repository UoW 전환 재평가
-
-**What:** 시나리오 aggregate에만 적용한 명시적 Unit of Work를 다른 repository 경계까지 확장할 필요가 있는지 재평가한다.
-
-**Why:** 아직 필요하지 않은 공통 추상화를 강제하지 않으면서, 실제 cross-repository 원자성 요구가 생겼을 때 transaction 경계의 중복과 누락을 줄인다.
-
-**Context:** v0.2.0.0의 PR 1은 copy-on-fork 시나리오 생성에 `SqliteUnitOfWork`와 commit-free 내부 writer를 적용했다. PR 2는 child mutation·legacy 변환·영구 삭제에 같은 시나리오 aggregate 경계를 적용했고, PR 3은 복제와 예정 거래 CRUD에도 같은 경계를 적용한다. 계정 설정과 materialize의 기존 transaction 경계는 유지한다. 두 번째 독립적인 cross-repository 유스케이스가 생기거나 commit/rollback 조립이 반복된다는 증거가 확인될 때만 공통 UoW 범위를 넓힌다. `commit=True/False` flag로 임시 확장하지 않는다.
-
-**Effort:** L
-**Priority:** P3
-**Depends on:** 두 번째 cross-repository 원자성 유스케이스 또는 transaction 경계 중복의 관측
+- #38–43 급여와 고정비를 원장에 연결해 배분, 대출, 월간 현금과 추가 상환을 검산한다.
+- #44–46 투자 평가와 순자산 변동을 확인하고 목돈 프로젝트의 조달·지급 근거를 대조한다.
+- #47–49 달력과 입력 추천을 사용하고, 거래일과 결제일을 구분해 지출을 검토한다.
+- #50–53 배당과 체결을 대조하고 월말 종목 평가와 장기 복리 결과를 비교한다.
 
 ## Completed
+
+### 계정·원장 후속 검토
+
+- [계정 작업 메뉴 #21](https://github.com/mildsalmon/MoneyMap/pull/21) — 키보드와 포커스 복귀를 `frontend/e2e/account-settings.spec.ts`에서 확인한다.
+- [컴팩트 클릭 영역 #23](https://github.com/mildsalmon/MoneyMap/pull/23) — 모바일 원장 행의 실제 터치 범위를 `frontend/e2e/ledger-touch.spec.ts`에서 검사한다.
+- [하위 계정 동반 이동 #24](https://github.com/mildsalmon/MoneyMap/pull/24) — 이동 범위와 종료 시 표시 정리를 `frontend/e2e/account-ordering.spec.ts`에서 검사한다.
+- **저장소별 트랜잭션 경계 재평가** — 시나리오의 여러 저장소를 함께 변경할 때는 `SqliteUnitOfWork`를 유지한다. 이번 평가·목돈·투자·지출 저장은 한 연결의 `_account_write` 안에서 변경과 요청 이력을 함께 기록한다. 서로 다른 저장소의 쓰기 작업을 묶어야 할 때 공통화 범위를 다시 검토한다.
 
 ### 시나리오 중첩 (v2)
 
