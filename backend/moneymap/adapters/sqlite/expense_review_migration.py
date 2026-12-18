@@ -1,4 +1,8 @@
 def migrate_expense_review(conn):
+    # Replacing a link and restoring its old values must not restore spent capacity.
+    conn.execute(
+        "ALTER TABLE commitment_allocations ADD COLUMN revision INTEGER NOT NULL DEFAULT 0"
+    )
     conn.execute("""CREATE TABLE expense_review (
         posting_id INTEGER PRIMARY KEY,
         transaction_version TEXT NOT NULL,

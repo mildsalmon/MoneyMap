@@ -115,7 +115,7 @@ def save(conn, cmd):
         return dict(version=cmd.version + 1)
 
 
-def _settlements(conn):
+def _settlements(conn, entries):
     """Only explicit, still-live links connect an expense to a withdrawal."""
     saved = {
         r["settlement_id"]: r
@@ -123,9 +123,11 @@ def _settlements(conn):
     }
     for schedule in confirmed_schedules(conn):
         live = [r for r in schedule["allocations"] if not r["needs_relink"]]
-        payments = [r for r in live if r["stage"] == "payment"]
+        payments = [r for r in schedule["allocations"] if r["stage"] == "payment"]
         assigned = Counter()
         for payment in payments:
+            if payment["needs_relink"]:
+                continue
             assigned[payment["transaction_id"]] += int(payment["allocated_amount"])
         for link in live:
             if link["stage"] != "settlement":
@@ -141,6 +143,16 @@ def _settlements(conn):
                 if valid
                 else {}
             )
+            # FX migration can remove a purchase from reportable expenses
+            # without changing the transaction version or its allocation.
+            if any(
+                pid not in entries
+                or entries[pid]["transaction_id"] not in assigned
+                or amount > int(entries[pid]["amount"])
+                for pid, amount in shares.items()
+            ):
+                valid = False
+                shares = {}
             yield dict(
                 id=link["id"],
                 date=link["allocated_date"],
@@ -158,7 +170,7 @@ def _settlements(conn):
 
 def _distribute(conn, change, version):
     entries = _entries(conn)
-    items = list(_settlements(conn))
+    items = list(_settlements(conn, entries))
     selected = next((r for r in items if r["id"] == change.settlement_id), None)
     if (
         not selected
@@ -246,7 +258,7 @@ def report(conn, start, end, basis, groups):
     settlements = []
     unassigned = 0
     applied = Counter()
-    for item in _settlements(conn):
+    for item in _settlements(conn, entries):
         amounts = item.pop("shares")
         txns = item.pop("assigned")
         applied.update(amounts)

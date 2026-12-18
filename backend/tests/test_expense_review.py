@@ -312,3 +312,105 @@ def test_change_received_is_not_a_payment_method(client):
     assert response.is_success, response.text
     row = next(r for r in report(client)["rows"] if r["description"] == "거스름돈")
     assert row["methods"] == ["카드"]
+
+
+def test_restoring_a_replaced_link_does_not_revive_reassigned_shares(client):
+    cash, card, a, b, purchase = setup(client)
+    first, second = sorted(report(client)["rows"], key=lambda r: r["posting_id"])
+    save(client, command(first, "candidate"))
+    save(client, command(second, "excluded"))
+    a1, a2, a3 = [transfer(client, card, cash, 5, "2026-02-10") for i in range(3)]
+    receipt = obligations.save(client, obligations.schedule(amount="10"))
+
+    def change(txn, stage, allocated, old=None):
+        nonlocal receipt
+        (posting,) = obligations.report(client, transaction_id=txn["id"])["postings"]
+        receipt = obligations.save(
+            client,
+            dict(
+                **receipt,
+                request_id=str(uuid4()),
+                stage=stage,
+                transaction_id=txn["id"],
+                transaction_version=txn["version"],
+                posting_id=posting["posting_id"],
+                allocated_amount=str(allocated),
+                replace_id=old,
+            ),
+        )
+
+    change(purchase, "payment", 10)
+    change(a1, "settlement", 5)
+    change(a2, "settlement", 5)
+
+    def feb():
+        return report(client, basis="settlement", start="2026-02-01", end="2026-02-28")
+
+    s1, s2 = feb()["settlements"]
+    amounts = [dict(posting_id=first["posting_id"], amount="5")]
+    save(client, settlement_command(s1, amounts=amounts))
+    stale = feb()["settlements"][0]
+    change(a3, "settlement", 5, s1["id"])
+    assert feb()["total"] == "0"
+    save(client, settlement_command(s2, amounts=amounts))
+    change(a1, "settlement", 5, s1["id"])
+    result = feb()
+    assert result["candidate"] == "5"
+    assert result["settlements"][0]["recheck"]
+    assert result["unassigned"] == "5"
+    save(client, settlement_command(stale, amounts=[]), 409)
+
+
+def test_reclassified_legacy(client):
+    from test_fx import buy, DAY, insert
+    from moneymap.adapters.sqlite import connect
+    from contextlib import closing
+
+    bank = test_api.make_account(client, "은행", "asset")
+    expense = test_api.make_account(client, "원화에서달러로환전", "expense")
+    with closing(connect(client.app.state.db_path)) as c, c:
+        tid = insert(c, [expense, bank], 14450, DAY)
+        c.execute(
+            """INSERT INTO transaction_import_provenance
+            (txn_id,source_hash,source_file,source_row,raw_date,raw_description,raw_amount,raw_running_total,
+            raw_left_type,raw_left_account,raw_right_type,raw_right_account)
+            VALUES(?,?,'synthetic.csv',?,?, 'USD','14450','0','비용','원화에서달러로환전','자산','통장')""",
+            (tid, "a" * 64, 2, DAY),
+        )
+    purchase = detail(client, tid)
+    a1, a2 = [transfer(client, expense, bank, 7225, "2026-06-12") for i in range(2)]
+    receipt = obligations.save(client, obligations.schedule(amount="14450"))
+    for txn, stage, amount in [
+        (purchase, "payment", 14450),
+        (a1, "settlement", 7225),
+        (a2, "settlement", 7225),
+    ]:
+        (posting,) = obligations.report(client, transaction_id=txn["id"])["postings"]
+        receipt = obligations.save(
+            client,
+            dict(
+                **receipt,
+                request_id=str(uuid4()),
+                stage=stage,
+                transaction_id=txn["id"],
+                transaction_version=txn["version"],
+                posting_id=posting["posting_id"],
+                allocated_amount=str(amount),
+            ),
+        )
+
+    def june():
+        return report(client, basis="settlement", start="2026-06-01", end="2026-06-30")
+
+    s1, s2 = june()["settlements"]
+    save(client, settlement_command(s1, "proportional"))
+    s = dict(transaction_id=tid, trade=buy(bank))
+    p = client.post("/api/fx/legacy/preview", json=s).json()
+    res = client.post(
+        "/api/fx/legacy/apply", json=s | {"preview_hash": p["preview_hash"]}
+    )
+    assert res.is_success, res.text
+    result = june()
+    assert result["settlements"][0]["recheck"]
+    assert result["unassigned"] == "14450"
+    save(client, settlement_command(s2, "proportional"), 409)
