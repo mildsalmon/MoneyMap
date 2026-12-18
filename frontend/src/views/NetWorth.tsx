@@ -9,7 +9,7 @@ import "./closing.css";
 
 const won = (amount: string | null) => amount === null ? "미평가" : fmtWon(BigInt(amount));
 const delta = (amount: string | null) => !amount ? "계산 보류" : amount === "0" ? fmtWon(0) : fmtDelta(BigInt(amount));
-const causeNames = { valuation: "평가", exchange: "환산", income: "순수입", equity: "직접 자본", unresolved: "통화 또는 환율 확인" };
+const causeNames = { valuation: "평가", exchange: "환산", income: "순수입", equity: "직접 자본", unresolved: "통화·환율·체결 확인" };
 
 function Snapshot({ close }: { close: Close }) {
   const partial = close.net_worth === null;
@@ -60,8 +60,9 @@ function Causes({ data }: { data: Comparison }) {
       <div><dt>환산 변동</dt><dd>{delta(data.exchange_change)}</dd></div>
       <div><dt>기타 차이</dt><dd>{delta(data.other)}</dd></div>
     </dl>
-    <p>평가 변동은 투자 계정의 평가액 증감에서 장부상 증감을 뺀 값입니다. 환산 변동은 나머지 외화 잔액에서 계산합니다. 기타 차이에는 개시잔액 등 직접 자본 변동이 포함됩니다.</p>
-    {data.other === null && <p role="status">미평가 계정 또는 거래 통화와 환율을 확인한 뒤 증감 원인을 계산할 수 있습니다.</p>}
+    <p>평가 변동은 투자 계정의 평가액 증감에서 장부상 증감을 뺀 값입니다. 수익·비용과 연결한 체결은 원금을 빼고 실현손익만 반영합니다. 환산 변동은 나머지 외화 잔액에서 계산합니다. 기타 차이에는 개시잔액 등 직접 자본 변동이 포함됩니다.</p>
+    {data.fill_mismatch && <p role="alert">체결과 장부의 연결을 확인하세요. 정산액, 통화, 환율과 귀속월을 확인할 때까지 순수입과 평가손익 계산을 보류합니다.</p>}
+    {data.other === null && !data.fill_mismatch && <p role="status">미평가 계정 또는 거래 통화와 환율을 확인한 뒤 증감 원인을 계산할 수 있습니다.</p>}
     {data.unresolved.map(evidence)}
     {data.income_sources.map(evidence)}
     {data.changes.map(evidence)}

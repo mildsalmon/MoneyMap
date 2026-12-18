@@ -2,11 +2,12 @@
 
 import calendar
 from collections import defaultdict
+from datetime import date, timedelta
 
 from moneymap.domain.errors import DomainValidationError
 from moneymap.domain.valuation import as_string, full_value
 
-from .valuations import to_won
+from .valuations import fill_earnings, to_won
 
 
 def _month_end(month):
@@ -96,12 +97,14 @@ def compare(conn, start, end):
         )
     }
 
+    first_day = date.fromisoformat(first) + timedelta(days=1)
+    fills = fill_earnings(conn, tracked, first_day.isoformat(), last)
     initial, final = defaultdict(int), defaultdict(int)
     flows, earnings, equity = defaultdict(int), defaultdict(int), defaultdict(int)
     invalid_open, invalid_close, unresolved = set(), set(), set()
     for row in conn.execute(
         """
-        SELECT t.date, p.account_id, p.amount, p.currency, f.side, f.principal,
+        SELECT t.id, t.date, p.account_id, p.amount, p.currency, f.side, f.principal,
                k.id AS exchange
         FROM postings p JOIN transactions t ON t.id=p.txn_id
         LEFT JOIN fx_trades f ON f.native_txn=t.id
@@ -137,6 +140,11 @@ def compare(conn, start, end):
             won = row["principal"] if row["side"] == "buy" else -row["principal"]
         else:
             won = to_won(minor, currency, rates.get((currency, day)))
+        if row["id"] in fills:
+            # Remove recovered capital from both sides so the same amount
+            # cannot reappear as a spurious negative valuation change.
+            profit = fills[row["id"]]
+            won = None if profit is None else (profit if kind == "asset" else -profit)
         if mismatch or won is None:
             unresolved.add(key)
         elif kind in ("asset", "liability"):
@@ -209,4 +217,5 @@ def compare(conn, start, end):
             if k not in unresolved
         ],
         unresolved=[item(k, "unresolved", None) for k in sorted(unresolved)],
+        fill_mismatch=any(n is None for n in fills.values()),
     )

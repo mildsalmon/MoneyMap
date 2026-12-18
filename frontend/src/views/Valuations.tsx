@@ -61,13 +61,16 @@ function MonthlyMark({ id, month, gen }: { id: number; month: string; gen: numbe
     <section className="panel"><h2>납입과 수익의 근거</h2>
       <p>자산·부채·자본과 주고받은 금액은 순납입으로, 수익·비용은 확정 순수익으로 봅니다. 외화는 거래일 환율을 적용합니다.</p>
       {row.net_deposit === null && <p role="alert">혼합 분개 또는 누락된 환율이 있습니다. 원거래와 환율을 확인하세요.</p>}
+      {row.sources.some(s => s.fill_mismatch) && <p role="alert">체결과 장부의 연결을 확인하세요. 정산액, 통화, 환율과 귀속월을 확인할 때까지 확정 순수익과 평가손익 계산을 보류합니다.</p>}
       {!row.sources.length && <p>이달에 기장한 거래가 없습니다.</p>}
       {row.sources.map(s => <div className="closing-source" key={s.transaction_id}>
         <AccountHistoryLink accountId={id} includeChildren={false} start={s.date} end={s.date}>
           {s.date} · #{s.transaction_id} {s.description}
         </AccountHistoryLink>
-        <span>{s.kind === "earnings" ? "순수익" : s.kind === "unknown" ? "구분 필요" : BigInt(s.amount) < 0n ? "인출" : "납입"}
-          {s.currency !== "KRW" && ` · ${fmtMoney(BigInt(s.amount), s.currency)} × ${s.rate ?? "환율 미등록"}`} · {won(s.won)}</span>
+        <span>{s.fill_mismatch || s.fill_earnings !== null ? "체결 정산" : s.kind === "earnings" ? "순수익" : s.kind === "unknown" ? "구분 필요" : BigInt(s.amount) < 0n ? "인출" : "납입"}
+          {s.currency !== "KRW" && ` · ${fmtMoney(BigInt(s.amount), s.currency)} × ${s.rate ?? "환율 미등록"}`} · {won(s.won)}
+          {s.fill_earnings !== null && ` · 실현손익 ${won(s.fill_earnings)}`}
+          {s.fill_mismatch && " · 체결 재확인"}</span>
       </div>)}
     </section>
   </>;

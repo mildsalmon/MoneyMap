@@ -45,9 +45,15 @@ def performance(opening, closing, sources):
     net = realized = gain = change = None
     if resolved:
         net = sum(int(item["won"]) for item in sources if item["kind"] == "transfer")
-        if closing and closing["income_confirmed"]:
+        if (
+            closing
+            and closing["income_confirmed"]
+            and not any(item["fill_mismatch"] for item in sources)
+        ):
             realized = sum(
-                int(item["won"]) for item in sources if item["kind"] == "earnings"
+                int(item["fill_earnings"] or item["won"])
+                for item in sources
+                if item["kind"] == "earnings"
             )
         if start is not None and end is not None:
             change = end - start - net

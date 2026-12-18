@@ -1,7 +1,9 @@
+from collections import defaultdict
 from fractions import Fraction
 from itertools import groupby
 
 from moneymap.domain.allocation import recent_months
+from moneymap.domain.fills import Holding
 from moneymap.domain.fx import round_won
 from moneymap.domain.money import MINOR_UNITS
 from moneymap.domain.valuation import as_string, performance
@@ -81,7 +83,60 @@ def to_won(amount, currency, rate):
     return value if amount >= 0 else -value
 
 
+def fill_earnings(conn, accounts, start, end):
+    """Only replace a simple income/expense pair backed by an exact cash match.
+
+    Rebuild the moving cost from the original quantities, including earlier
+    buys. A stale reference is evidence to check, never confirmed income.
+    """
+    if not accounts:
+        return {}
+    holdings = defaultdict(Holding)
+    result = {}
+    rows = conn.execute("""
+        SELECT f.*, p.amount, p.currency AS cash_currency, t.date, t.edit_version, q.rate,
+          (SELECT count(*) FROM postings WHERE txn_id=t.id) AS leg_count,
+          EXISTS (SELECT 1 FROM postings x JOIN accounts a ON a.id=x.account_id
+                  WHERE x.txn_id=t.id AND a.type IN ('income','expense')) AS has_income
+        FROM fills f
+        LEFT JOIN transactions t ON t.id=f.transaction_id AND t.scenario_id=1 AND t.posted=1
+          AND f.live_posting_id IS NOT NULL
+          AND EXISTS (SELECT 1 FROM postings x WHERE x.txn_id=t.id AND x.account_id=f.account_id)
+        LEFT JOIN postings p ON p.id=f.live_posting_id AND p.txn_id=t.id AND p.account_id=f.account_id
+        LEFT JOIN fx_quotes q ON q.currency=f.currency AND q.rate_date=t.date
+        ORDER BY f.executed_at, f.sequence, f.id
+    """)
+    for row in rows:
+        account, currency = row["account_id"], row["currency"]
+        if account not in accounts:
+            continue
+        holding = holdings[account, row["symbol"], currency]
+        realized = holding.apply(row)
+        if not row["has_income"] or not start <= row["date"] <= end:
+            continue
+        key = row["transaction_id"]
+        result[key] = None
+        if (
+            row["leg_count"] != 2
+            or row["edit_version"] != row["transaction_version"]
+            or currency != row["cash_currency"]
+            or row["date"][:7] != row["executed_at"][:7]
+        ):
+            continue
+        units = 10 ** MINOR_UNITS[currency]
+        gross = Fraction(row["quantity"]) * Fraction(row["price"]) * units
+        expected = (gross if row["side"] == "sell" else -gross) - row["fee"]
+        if row["amount"] != expected:
+            continue
+        if currency == "KRW":
+            result[key] = round_won(abs(realized)) * (-1 if realized < 0 else 1)
+        else:
+            result[key] = to_won(realized * units, currency, row["rate"])
+    return result
+
+
 def _sources(conn, account_id, month):
+    fills = fill_earnings(conn, {account_id}, month + "-01", month + "-31")
     rows = conn.execute(
         """
         SELECT t.id, t.date, t.description, p.id AS posting_id, p.amount, p.account_id,
@@ -116,6 +171,8 @@ def _sources(conn, account_id, month):
             date=first["date"],
             description=first["description"],
             kind=kind,
+            fill_mismatch=txn_id in fills and fills[txn_id] is None,
+            fill_earnings=as_string(fills.get(txn_id)),
             amount=str(amount),
             currency=first["currency"],
             rate=first["rate"],

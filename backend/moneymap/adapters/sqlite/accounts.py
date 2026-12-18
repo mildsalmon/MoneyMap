@@ -155,6 +155,13 @@ class SqliteAccountRepository:
             accounts = self.find_all()
             validate_parent_versions(accounts, command.parent_versions)
             desired = validate_account_settings_transition(current, command, accounts)
+            if desired.is_overdraft and not current.is_overdraft and self._conn.execute(
+                "SELECT 1 FROM valuations WHERE account_id=? LIMIT 1", (current.id,)
+            ).fetchone():
+                raise DomainConflictError(
+                    "월말 평가액을 기록한 투자 계정은 마이너스통장으로 변경할 수 없습니다",
+                    code="valued_account_overdraft",
+                )
             moved = desired.parent_id != current.parent_id
             position = current.position
             if moved:
