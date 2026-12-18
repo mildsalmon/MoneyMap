@@ -16,6 +16,7 @@ import { Salaries } from "./views/Salaries";
 import { Reconciliation } from "./views/Reconciliation";
 import { Loans } from "./views/Loans";
 import { Accounts } from "./views/Accounts";
+import { Dividends } from "./views/Dividends";
 import { FxLedger } from "./views/FxLedger";
 import { Installments } from "./views/Installments";
 import { Commitments } from "./views/Commitments";
@@ -57,7 +58,7 @@ export function App() {
   const onRules = useMatch("/rules/*") !== null;
   const onNetWorth = useMatch("/net-worth") !== null;
   const onClosing = useMatch("/valuations") !== null || onNetWorth;
-  const view = onClosing ? "dashboard" : onRules ? "rules" : onFlow ? "flow" : onReconciliation ? "accounts" : location.pathname.startsWith("/scenarios") ? "scenarios" : onHistory || onSalaries || /^\/transactions\/\d+\/edit$/.test(location.pathname) ? "history" : (Object.keys(paths) as View[]).find(key => paths[key] === location.pathname);
+  const view = location.pathname.startsWith("/fx/") ? "fx" : onClosing ? "dashboard" : onRules ? "rules" : onFlow ? "flow" : onReconciliation ? "accounts" : location.pathname.startsWith("/scenarios") ? "scenarios" : onHistory || onSalaries || /^\/transactions\/\d+\/edit$/.test(location.pathname) ? "history" : (Object.keys(paths) as View[]).find(key => paths[key] === location.pathname);
   const setView = (next: View) => navigate(paths[next]);
   const [online, setOnline] = useState(true);
   const [status, setStatus] = useState<Awaited<ReturnType<typeof api.status>> | null>(null);
@@ -193,6 +194,7 @@ export function App() {
           <Route path="/accounts/reconciliation" element={<Reconciliation refresh={refresh} gen={gen} />} />
           <Route path="/accounts/reconciliation/loans" element={<Loans gen={gen} />} />
           <Route path="/accounts" element={<Accounts {...viewProps} />} />
+          <Route path="/fx/dividends" element={<Dividends gen={gen} />} />
           <Route path="/fx" element={<FxLedger refresh={refresh} />} />
           <Route path="/installments" element={<Installments {...viewProps} />} />
           <Route path="/rules/commitments" element={<Commitments gen={gen} />} />

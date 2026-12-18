@@ -1,0 +1,145 @@
+import { Link } from "react-router-dom";
+import { req } from "../api/core";
+import { fmtMoney, fmtWon, todayIso } from "../format";
+import { useQuery } from "./scenarios/useQuery";
+import {
+  type Asset,
+  type Entry,
+  type RecordFields,
+  CashPicker,
+  Instrument,
+  Evidence,
+  linked,
+  useStatement,
+} from "./SecurityEntry";
+
+type Dividend = Entry & { day: string; gross: string; tax: string };
+type Row = Dividend &
+  RecordFields & { net: string; difference: string | null; won: string | null; rate: string | null };
+type Report = { accounts: Asset[]; rows: Row[]; totals: { month: string; currency: string; net: string }[] };
+const blank = (): Dividend => ({
+  account_id: 0,
+  symbol: "",
+  day: todayIso(),
+  currency: "KRW",
+  fee: "0",
+  gross: "",
+  tax: "0",
+  version: 0,
+  link: null,
+});
+
+export function Dividends({ gen }: { gen: number }) {
+  const path = "/fx/dividends";
+  const { draft, update, replace, busy, error, submit, key } = useStatement(path, blank, gen);
+  const report = useQuery(key, (signal) => req<Report>(path, { signal }));
+  function edit(row: Row) {
+    const { account_id, symbol, currency, id, version, day, gross, tax, fee } = row;
+    replace({ account_id, symbol, currency, id, version, day, gross, tax, fee, link: linked(row) });
+    document.getElementById("dividend")?.focus();
+  }
+  return (
+    <section className="fx-ledger reconciliation">
+      <Link to="/fx">외화 원장으로</Link>
+      <h1>배당 대조</h1>
+      <p>명세는 입금일 기준입니다. 실제 거래는 따로 기장하고, 같은 계정과 통화의 입금 분개를 선택하세요.</p>
+      {report.error && (
+        <p role="alert">
+          {report.error} <button onClick={report.reload}>다시 조회</button>
+        </p>
+      )}
+      <form
+        className="panel"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <h2 id="dividend" tabIndex={-1}>
+          {draft.id ? "배당 #" + draft.id + " 수정" : "새 배당 명세"}
+        </h2>
+        <fieldset className="reconcile-fields" disabled={busy}>
+          <legend>금액은 최소 단위로 입력하세요. 원화는 원, 달러는 센트입니다.</legend>
+          <Instrument entry={draft} assets={report.data?.accounts ?? []} update={update} />
+          <label>
+            입금일
+            <input
+              type="date"
+              required
+              value={draft.day}
+              onChange={(e) => update({ day: e.target.value, link: null })}
+            />
+          </label>
+          {(
+            [
+              ["gross", "세전액"],
+              ["tax", "세금"],
+              ["fee", "비용"],
+            ] as const
+          ).map(([field, label]) => (
+            <label key={field}>
+              {label}
+              <input
+                required
+                inputMode="numeric"
+                pattern="[0-9]+"
+                value={draft[field]}
+                onChange={(e) => update({ [field]: e.target.value })}
+              />
+            </label>
+          ))}
+          <CashPicker entry={draft} day={draft.day} inflow select={(link) => update({ link })} gen={gen} />
+        </fieldset>
+        {error && <p role="alert">{error}</p>}
+        <div className="reconcile-actions">
+          <button disabled={busy} className="btn primary">
+            배당 저장
+          </button>
+          {draft.id && (
+            <button disabled={busy} className="btn secondary" type="button" onClick={() => replace(blank())}>
+              취소
+            </button>
+          )}
+        </div>
+      </form>
+      <section className="panel">
+        <h2>월별 실수령 명세</h2>
+        {!report.data?.rows.length && <p>등록한 배당이 없습니다.</p>}
+        {report.data?.totals.map((t) => (
+          <p key={t.month + t.currency}>
+            {t.month} · {t.currency} {fmtMoney(BigInt(t.net), t.currency)}
+          </p>
+        ))}
+        {report.data?.rows.map((row) => {
+          const money = (n: string) => fmtMoney(BigInt(n), row.currency);
+          return (
+            <article key={row.id}>
+              <h3>
+                {row.day} · {row.name} · {row.symbol} ({row.currency})
+              </h3>
+              <p>
+                세전 {money(row.gross)} − 세금 {money(row.tax)} − 비용 {money(row.fee)} = 실수령 {money(row.net)}
+              </p>
+              <Evidence row={row} />
+              {row.difference !== null && <strong> · 차이 {money(row.difference)}</strong>}
+              {row.currency !== "KRW" && (
+                <p>
+                  {row.won === null ? (
+                    <Link to={"/fx?day=" + row.day}>미평가 · 입금일 환율 입력</Link>
+                  ) : (
+                    row.day + " 환율 " + row.rate + "원 · " + fmtWon(BigInt(row.won))
+                  )}
+                </p>
+              )}
+              <div>
+                <button className="btn secondary" disabled={busy} onClick={() => edit(row)}>
+                  배당 수정
+                </button>
+              </div>
+            </article>
+          );
+        })}
+      </section>
+    </section>
+  );
+}
