@@ -144,7 +144,7 @@ test("배너 삭제와 새로고침은 달력의 월·분류·주 시작을 유�
   await page.route("**/api/materialize", route => route.fulfill({ json: {
     created: 1, transactions: [{ id: refund, date: "2024-02-02", description: `환불${key}` }],
   } }));
-  await page.goto("/transactions");
+  await page.goto("/accounts");
   const banner = page.locator(".banner.info").filter({ hasText: `환불${key}` });
   await expect(banner).toBeVisible();
   await page.getByRole("button", { name: "자금 흐름" }).click();
@@ -225,4 +225,40 @@ test("분류 집합은 조회·수정 복귀 시 보존하고 잘못된 URL은 �
   for (const invalid of ["", "2,2", "1,0", "-3", "1&account_id=5", "2&account_ids=3"]) {
     expect(readHistoryQuery(new URLSearchParams(`account_ids=${invalid}`)).query).toBeUndefined();
   }
+});
+
+test("달력을 연 뒤 세부 분류와 상위 3개를 선택해도 삭제 후 다른 계정으로 바뀌지 않는다", async ({ page, book }) => {
+  const { root, key, bank, create, post } = book;
+  const travel = await create("accounts", { type: "expense", name: "여행" + key, is_placeholder: true });
+  const room = await create("accounts", { type: "expense", name: "숙박" + key, parent_id: travel });
+  const id = await post("2024-02-05", "숙박", [room, 33], [bank, -33]);
+  await page.route("**/api/materialize", route => route.fulfill({ json: {
+    created: 1, transactions: [{ id, date: "2024-02-05", description: "숙박" + key }],
+  } }));
+  await page.goto("/accounts");
+  const banner = page.locator(".banner.info").filter({ hasText: "숙박" + key });
+  await expect(banner).toBeVisible();
+  await page.getByRole("button", { name: "자금 흐름" }).click();
+  const calendar = await openCalendar(page, root);
+  await page.getByLabel("세부 분류").selectOption(String(travel));
+  await page.getByRole("button", { name: "상위 3개" }).click();
+  await expect(calendar).toContainText("일별 합계 ₩33");
+  const refresh = page.waitForResponse(/\/api\/expense-days\?/);
+  await banner.getByRole("button", { name: "삭제" }).click();
+  const params = new URL((await refresh).url()).searchParams;
+  expect(params.get("account_ids")).toBe(String(room));
+  expect(params.get("include_descendants")).toBe("false");
+  await expect(calendar).toContainText("일별 합계 ₩0 · 월간 표 ₩0 · 일치");
+  await expect(page.getByLabel("세부 분류")).toHaveValue(String(travel));
+});
+
+test("복수 분류를 벗어나는 수정 후 조회 조건 이탈을 알린다", async ({ page, book }) => {
+  const { food, books, bank, post, key } = book;
+  await post("2024-02-06", "수정할 거래", [food, 33], [bank, -33]);
+  await page.goto(`/transactions?start=2024-02-06&end=2024-02-06&account_ids=${food},${books}&include_descendants=false`);
+  await page.getByRole("button", { name: "수정", exact: true }).click();
+  await page.getByRole("group", { name: "차변 계정", exact: true })
+    .getByRole("radio", { name: new RegExp("기타" + key) }).check();
+  await page.getByRole("button", { name: "변경사항 저장", exact: true }).click();
+  await expect(page.getByText("수정한 거래가 현재 조회 조건에 해당하지 않아 목록에 표시되지 않습니다.", { exact: true })).toBeVisible();
 });

@@ -150,10 +150,19 @@ export function CategoryTrendPanel({ data, today, end, filters, children, gen, s
     const total = points.reduce((sum, p) => sum + (p.value ?? 0n), 0n);
     return { ...key, name, points, total };
   }).sort((a, b) => a.total === b.total ? a.id - b.id : a.total > b.total ? -1 : 1), [group, roots, data, months, metric]);
-  if (mode === "summary") return <>{tabs}{children}</>;
+
   const byId = new Map(options.map(o => [o.id, o]));
   const available = selection?.filter(id => byId.has(id));
-  const selected = selection?.length === 0 ? [] : available?.length ? available : options.slice(0, 3).map(o => o.id);
+  const selected = available && (calendar || available.length || selection?.length === 0)
+    ? available : options.slice(0, 3).map(o => o.id);
+  // A new drill-down or "top 3" starts with a ranking. Pin its IDs before
+  // the next refresh so deleting the last posting cannot switch the scope.
+  useLayoutEffect(() => {
+    if (mode !== "summary" && calendar && selection === null && selected.length) {
+      update({ selection: selected });
+    }
+  }, [mode, calendar, selection, selected, update]);
+  if (mode === "summary") return <>{tabs}{children}</>;
   const series: Series[] = selected.map((id, i) => ({
     ...byId.get(id)!, color: palette[i] ?? `hsl(${i * 137.5} 62% 36%)`,
   }));
