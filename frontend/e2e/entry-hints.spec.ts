@@ -210,3 +210,25 @@ test.describe("touch", () => {
     ]);
   });
 });
+
+test("최근 환불의 역방향 분개에 지출 추천을 적용하지 않는다", async ({ page, request, data }) => {
+  const refund = await request.post(data.api + "/transactions", { data: {
+    date: "2020-03-03", description: data.description, postings: [
+      { account_id: data.bank, amount: 100 }, { account_id: data.food, amount: -100 },
+    ],
+  } });
+  expect(refund.ok()).toBeTruthy();
+  await page.goto("/transactions/new");
+  const response = page.waitForResponse(endpoint);
+  await item(page).fill(data.description);
+  await response;
+  await expect(accountRadio(page, "차변", data.bank)).toBeChecked();
+  await expect(accountRadio(page, "대변", data.food)).toBeChecked();
+  await expect(panel(page)).toBeHidden();
+  await page.getByLabel("금액", { exact: true }).fill("1234");
+  await page.getByRole("button", { name: "분할 입력", exact: true }).click();
+  await expect(panel(page)).toBeHidden();
+  await page.getByLabel("2행 차변 또는 대변").selectOption("d");
+  await expect(panel(page).getByRole("group", { name: "비용 분류" })).toBeVisible();
+  await expect(panel(page).getByRole("group", { name: "결제수단" })).toBeHidden();
+});

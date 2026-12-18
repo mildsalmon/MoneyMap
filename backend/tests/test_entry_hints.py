@@ -200,3 +200,40 @@ def test_read_only_lookup_uses_item_index_instead_of_scanning_unrelated_days(cli
             for row in conn.execute("EXPLAIN QUERY PLAN " + statement)
         ]
         assert any("idx_txn_input_item" in step for step in plan), plan
+
+
+def test_refunds_and_transfers_are_not_purchase_hints(client):
+    purchase(client, "2020-05-01", 2, (3, None))
+    category = create(client, "living-categories", name="환불")
+    for other in (3, 2):
+        create(
+            client,
+            "transactions",
+            date="2020-05-02",
+            description="점심",
+            postings=[
+                {"account_id": 6, "amount": 100},
+                {
+                    "account_id": other,
+                    "amount": -100,
+                    **({"category_id": category} if other == 3 else {}),
+                },
+            ],
+        )
+    assert hints(client) == {
+        "payments": [2],
+        "expenses": [{"account_id": 3, "category_id": None}],
+    }
+    create(
+        client,
+        "transactions",
+        date="2020-05-03",
+        description="혼합",
+        postings=[
+            {"account_id": 2, "amount": -200},
+            {"account_id": 6, "amount": 100},
+            {"account_id": 3, "amount": 150},
+            {"account_id": 3, "amount": -50, "category_id": category},
+        ],
+    )
+    assert hints(client, memo="혼합") == hints(client)

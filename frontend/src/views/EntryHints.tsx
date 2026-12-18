@@ -78,8 +78,8 @@ export function EntryHintPanel({ memo, draft, model, categories, change }: Props
     { id: "debit" as const, label: "차변", account: draft.debit.account, debit: true },
     { id: "credit" as const, label: "대변", account: draft.credit.account, debit: false },
   ] : draft.rows.map((row, index) => ({ ...row, label: `${index + 1}행` }));
-  const paymentRows = rows.filter(row => row.account === null ? !row.debit : isPayment(row.account));
-  const expenseRows = rows.filter(row => row.account === null ? row.debit : isExpense(row.account));
+  const paymentRows = rows.filter(row => !row.debit && (row.account === null || isPayment(row.account)));
+  const expenseRows = rows.filter(row => row.debit && (row.account === null || isExpense(row.account)));
   if ((!payments.length || !paymentRows.length) && (!expenses.length || !expenseRows.length)) return null;
   return <section className="entry-hints" aria-label="최근 거래 추천">
     <h2>최근 거래 추천</h2>
