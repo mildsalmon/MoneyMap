@@ -7,8 +7,11 @@ import test_cash_month as cash
 import test_commitments as bills
 import test_loans as loans
 import test_salaries as salaries
-from test_api import client, make_account
+import test_api
+from test_api import make_account
 from test_transaction_edit import detail
+
+client = test_api.client
 
 
 def test_salary_and_single_repayment_survive_repeated_month_close(client):
