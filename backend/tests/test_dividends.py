@@ -1,7 +1,10 @@
 from uuid import uuid4
 
-from test_api import client, make_account
+import test_api
+from test_api import make_account
 from test_transaction_edit import detail
+
+client = test_api.client
 
 
 def entry(bank, **changes):
@@ -77,7 +80,12 @@ def test_missing_rate_is_not_zero_and_months_are_split_by_currency(client):
         client.post(path, json=entry(bank, currency="USD", tax="999")).status_code
         == 422
     )
-    assert len(client.get(path).json()["totals"]) == 2
+    assert client.post(path, json=entry(bank, currency="JPY", symbol="XYZ")).is_success
+    totals = client.get(path).json()["totals"]
+    assert len(totals) == 2
+    assert next(t for t in totals if t["currency"] == "JPY") == dict(
+        month="2026-02", currency="JPY", gross="40", tax="6", fee="2", net="32"
+    )
 
 
 def test_relink_after_correction_or_delete_and_request_replay(client):
@@ -124,3 +132,75 @@ def test_recover_prior_ledger_from_verified_backup(tmp_path, monkeypatch):
             "SELECT name FROM accounts WHERE name='복구'"
         ).fetchone()
         assert not restored.execute("PRAGMA foreign_key_check").fetchall()
+
+
+def test_won_settlement_requires_same_day_rate_not_nominal_amount(client):
+    bank = make_account(client, "투자", "asset")
+    link = cash(client, bank, 30)
+    command = entry(bank, currency="JPY", link=link)
+    path = "/api/fx/dividends"
+    response = client.post(path, json=command)
+    assert response.is_success, response.text
+    (row,) = client.get(path).json()["rows"]
+    assert row["actual_currency"] == "KRW" and row["actual"] == "30"
+    assert (
+        row["net"] == "16"
+        and row["difference"] is None
+        and row["difference_won"] is None
+    )
+    assert client.put(
+        "/api/fx/quotes",
+        json=dict(currency="JPY", rate_date="2026-02-02", rate="2", source="fixture"),
+    ).is_success
+    (row,) = client.get(path).json()["rows"]
+    assert (
+        row["won"] == "32"
+        and row["difference"] is None
+        and row["difference_won"] == "-2"
+    )
+
+
+def test_native_cash_and_statement_remain_comparable_without_fx(client):
+    from contextlib import closing
+    from moneymap.adapters.sqlite import connect
+
+    with closing(connect(client.app.state.db_path)) as conn:
+        bank = conn.execute(
+            "INSERT INTO accounts(name,type,currency,position) VALUES('외화투자','asset','JPY',1)"
+        ).lastrowid
+        income = conn.execute(
+            "INSERT INTO accounts(name,type,currency,position) VALUES('엔화배당','income','JPY',1)"
+        ).lastrowid
+        tx = conn.execute(
+            "INSERT INTO transactions(scenario_id,date,description,posted) VALUES(1,'2026-02-02','외화배당',0)"
+        ).lastrowid
+        conn.executemany(
+            "INSERT INTO postings(txn_id,account_id,currency,amount) VALUES(?,?,'JPY',?)",
+            [(tx, bank, 15), (tx, income, -15)],
+        )
+        conn.execute("UPDATE transactions SET posted=1 WHERE id=?", (tx,))
+        conn.commit()
+    (posting,) = client.get(
+        f"/api/fx/cash-postings?day=2026-02-02&account_id={bank}"
+    ).json()
+    link = {
+        k: posting[k] for k in ("transaction_id", "posting_id", "transaction_version")
+    }
+    path = "/api/fx/dividends"
+    assert (
+        client.post(path, json=entry(bank, currency="USD", link=link)).status_code
+        == 400
+    )
+    assert client.post(path, json=entry(bank, currency="JPY", link=link)).is_success
+    (row,) = client.get(path).json()["rows"]
+    assert (
+        row["actual_currency"] == "JPY"
+        and row["difference"] == "-1"
+        and row["won"] is None
+    )
+    assert client.put(
+        "/api/fx/quotes",
+        json=dict(currency="JPY", rate_date="2026-02-02", rate="2", source="fixture"),
+    ).is_success
+    (row,) = client.get(path).json()["rows"]
+    assert row["difference"] == "-1" and row["won"] == "32"

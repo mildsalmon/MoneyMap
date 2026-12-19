@@ -105,7 +105,7 @@ export function FxLedger({ refresh }: { refresh: () => void }) {
 
   return <section className="fx-ledger reconciliation">
     <h1>외화 원장</h1>
-    <nav className="reconcile-actions" aria-label="투자 분석"><Link to="/fx/dividends">배당 대조</Link><Link to="/fx/fills">종목 체결</Link></nav>
+    <nav className="reconcile-actions" aria-label="투자 분석"><Link to="/fx/dividends">배당 대조</Link><Link to="/fx/fills">종목 체결</Link><Link to="/fx/positions">월말 종목 평가</Link></nav>
     {error && <p role="alert" className="row-error">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     <section className="panel">

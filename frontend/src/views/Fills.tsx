@@ -64,11 +64,14 @@ export function Fills({ gen }: { gen: number }) {
   }
   return (
     <section className="fx-ledger reconciliation">
-      <Link to="/fx">외화 원장으로</Link>
+      <div className="reconcile-actions">
+        <Link to="/fx">외화 원장으로</Link>
+        <Link to="/fx/positions">월말 종목 평가</Link>
+      </div>
       <h1>종목 체결</h1>
       <p>
         계정·종목·통화별 이동평균입니다. 수수료는 매수 원가에 더하고 매도 대금에서 뺍니다. 체결을 기록해도 현금
-        거래는 생기지 않습니다.
+        거래는 생기지 않습니다. 원화 정산 분개를 연결해도 외화 원가와 손익은 명세 통화로 계산합니다.
       </p>
       {report.error && (
         <p role="alert">

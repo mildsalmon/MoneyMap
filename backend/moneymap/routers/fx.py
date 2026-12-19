@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Request, Query
 from moneymap.adapters.sqlite import fx, fx_legacy, securities
 from moneymap.domain.securities import Dividend
 from moneymap.domain.fills import Fill
+from moneymap.domain.positions_month import MonthPreview
 from moneymap.dependencies import request_connection
 from moneymap.domain.fx import ApplySelection, LegacySelection, Quote, SaveTrade
 
@@ -71,3 +72,15 @@ def fills(request: Request):
 @router.post("/fills")
 def save_fill(request: Request, body: Fill):
     return securities.save_fill(request.state.conn, body)
+
+
+@router.get("/investment-accounts")
+def investment_accounts(request: Request):
+    return securities.accounts(request.state.conn)
+
+
+@router.post("/positions-month")
+def positions_month(request: Request, body: MonthPreview):
+    conn = request.state.conn
+    conn.execute("BEGIN")
+    return securities.positions_month(conn, body)
