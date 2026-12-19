@@ -2,10 +2,12 @@
 
 from calendar import monthrange
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from datetime import date, timedelta
 
 from moneymap.app_services.scenarios import get_scenario
 from moneymap.domain.cash_month import (
+    CashEvent,
     CashSources,
     bind_planned_legs,
     cash_month,
@@ -13,7 +15,7 @@ from moneymap.domain.cash_month import (
     settlements,
 )
 from moneymap.domain.errors import DomainValidationError
-from moneymap.domain.projection import expand_events
+from moneymap.domain.projection import ProjectionEvent, ProjectionInputs, expand_events
 
 from .allocations import matches_destination, occurrence_postings, owners, targets
 from .commitment_sources import candidates, verified_evidence, verified_planned_identity
@@ -90,7 +92,7 @@ def _automatic_payments(conn, as_of, sources):
     return generated, review
 
 
-def _unsettled(conn, as_of, generated, review):
+def _credits(conn, as_of, generated):
     explicit = Counter()
     for key, txn, account, amount in conn.execute(
         """SELECT l.commitment_id,t.id,p.account_id,l.allocated_amount FROM commitment_allocations l
@@ -118,6 +120,10 @@ def _unsettled(conn, as_of, generated, review):
         "SELECT commitment_id,transaction_id,account_id,amount FROM allocation_prior_payments"
     ):
         credits[key, txn, account] -= amount
+    return credits
+
+
+def _unsettled(conn, credits, review):
     paid = Counter()
     for (key, _, _), amount in credits.items():
         paid[key] += amount
@@ -127,16 +133,7 @@ def _unsettled(conn, as_of, generated, review):
             yield dict(row, amount=remaining, review=review.get(row["id"]))
 
 
-def cash_month_report(
-    conn, scenario_id: int, month: str, as_of_date: date, account_ids: list[int]
-):
-    if not conn.in_transaction:
-        raise RuntimeError("Cash month requires a read snapshot")
-    if month.startswith("0000") or month == "9999-12":
-        raise DomainValidationError("조회 월을 확인하세요")
-    first = date.fromisoformat(month + "-01")
-    last = first.replace(day=monthrange(first.year, first.month)[1])
-    selected = set(account_ids)
+def cash_accounts(conn, selected):
     accounts = [
         dict(row)
         for row in conn.execute("""
@@ -152,6 +149,20 @@ def cash_month_report(
     ]
     if selected.difference(row["id"] for row in accounts):
         raise DomainValidationError("사용 중인 원화 자산 말단 계정만 선택하세요")
+    return accounts
+
+
+def cash_month_report(
+    conn, scenario_id: int, month: str, as_of_date: date, account_ids: list[int]
+):
+    if not conn.in_transaction:
+        raise RuntimeError("Cash month requires a read snapshot")
+    if month.startswith("0000") or month == "9999-12":
+        raise DomainValidationError("조회 월을 확인하세요")
+    first = date.fromisoformat(month + "-01")
+    last = first.replace(day=monthrange(first.year, first.month)[1])
+    selected = set(account_ids)
+    accounts = cash_accounts(conn, selected)
     repo = ScenarioWriter(conn)
     scenario = get_scenario(repo, scenario_id)
     parent = scenario.base_scenario_id
@@ -192,7 +203,7 @@ def cash_month_report(
 def _sources(conn, selected):
     sources = CashSources()
     planned, postings = defaultdict(list), defaultdict(list)
-    for row in conn.execute("""SELECT s.*,c.account_id,c.source_id,c.title,c.source_kind,c.occurrence_date,
+    for row in conn.execute("""SELECT s.*,c.account_id,c.source_id,c.title,c.source_kind,c.occurrence_date,c.settlement_date,
         t.date planned_date, branch.name || ' · ' || t.description planned_title, r.request_id, r.payload_hash
         FROM commitment_sources s JOIN commitments c ON c.id=s.commitment_id
         LEFT JOIN transactions t ON t.id=s.planned_id LEFT JOIN scenarios branch ON branch.id=t.scenario_id
@@ -275,6 +286,29 @@ def _hold_duplicates(conn, events, selected, sources, as_of, ancestors):
 
 def cash_month_events(conn, scenario_id, as_of_date, through, selected):
     """Return signed, replaceable cash events and notices within the caller's snapshot."""
+    changes, notices, _ = cash_projection(
+        conn, scenario_id, as_of_date, through, selected
+    )
+    return changes, notices
+
+
+def cash_projection(conn, scenario_id, as_of_date, through, selected):
+    cash = cash_snapshot(conn, scenario_id, as_of_date, through, selected)
+    return cash.events, cash.notices, cash.raw
+
+
+@dataclass(frozen=True)
+class CashSnapshot:
+    events: list[CashEvent]
+    notices: dict
+    raw: tuple[ProjectionEvent, ...]
+    inputs: ProjectionInputs
+    sources: CashSources
+    credits: Counter[tuple[int, int, int]]
+
+
+def cash_snapshot(conn, scenario_id, as_of_date, through, selected):
+    """Preserve the exact settlement evidence used to produce the remaining cash events."""
     if not conn.in_transaction:
         raise RuntimeError("Cash month requires a read snapshot")
     selected = set(selected)
@@ -295,12 +329,20 @@ def cash_month_events(conn, scenario_id, as_of_date, through, selected):
     )
     as_of = as_of_date.isoformat()
     generated, review = _automatic_payments(conn, as_of, sources)
+    credits = _credits(conn, as_of, generated)
     confirmed, warnings, bills = settlements(
-        _unsettled(conn, as_of, generated, review),
+        _unsettled(conn, credits, review),
         through.isoformat(),
         as_of,
         selected,
         sources,
     )
     confirmed.extend(projected_changes(events, selected, sources.consumed, bills))
-    return sorted(confirmed, key=lambda event: event.date), warnings
+    return CashSnapshot(
+        sorted(confirmed, key=lambda event: event.date),
+        warnings,
+        events,
+        inputs,
+        sources,
+        credits,
+    )

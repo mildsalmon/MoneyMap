@@ -8,6 +8,15 @@ from datetime import date
 from .projection import cash_shortage
 
 
+@dataclass(frozen=True)
+class HeldPlan:
+    commitment_held: bool
+    transaction: int
+    occurrence: date
+    settlement: date | None
+    postings: tuple[tuple[int, int], ...]
+
+
 @dataclass
 class CashSources:
     consumed: set[str] = field(default_factory=set)
@@ -18,9 +27,13 @@ class CashSources:
         default_factory=dict
     )
     installments: set[int] = field(default_factory=set)
-    held: set[int] = field(default_factory=set)
+    held_plans: dict[int, HeldPlan] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     alias_warnings: dict[int, str] = field(default_factory=dict)
+
+    def holds_commitment(self, key: int) -> bool:
+        plan = self.held_plans.get(key)
+        return plan is not None and plan.commitment_held
 
 
 @dataclass(frozen=True)
@@ -93,11 +106,20 @@ def bind_planned_legs(txn, postings, rows, sources, selected):
     for source in unresolved:
         key = source["commitment_id"]
         identity = source["identity"]
-        if not any(
-            alias.startswith(source["source_kind"] + "/")
-            for alias in sources.aliases[key]
-        ):
-            sources.held.add(key)
+        # A surviving primary source keeps its cash event. The unresolved
+        # alias still matters when deciding whether that event can be replaced.
+        sources.held_plans[key] = HeldPlan(
+            commitment_held=not any(
+                alias.startswith(source["source_kind"] + "/")
+                for alias in sources.aliases[key]
+            ),
+            transaction=txn,
+            occurrence=date.fromisoformat(source["occurrence_date"]),
+            settlement=date.fromisoformat(source["settlement_date"])
+            if source["settlement_date"]
+            else None,
+            postings=identity.postings if identity else (),
+        )
         affected = {source["account_id"], source["to_account_id"], target}
         if identity:
             affected.add(identity.account)
@@ -122,7 +144,7 @@ def bind_planned_legs(txn, postings, rows, sources, selected):
                 affected.add(pair[0])
         if not affected.isdisjoint(selected):
             message = f"{source['title']}: 예정 거래의 출금 계정과 원본 분개, 입금 배분을 확인하세요. 구분할 수 없는 분개 반영을 보류했습니다."
-            if key in sources.held:
+            if sources.holds_commitment(key):
                 sources.warnings.append(message)
             else:
                 sources.alias_warnings[txn] = message
@@ -144,6 +166,14 @@ def _planned_delta(event, selected, consumed):
     return delta
 
 
+def projection_key(event):
+    if event.kind == "rule":
+        return f"recurring_rule/{event.id}/{event.date}"
+    if event.kind == "planned_transaction":
+        return f"planned/{event.id}"
+    return f"installment/{event.id}"
+
+
 def projected_changes(events, selected, consumed, confirmed_bills):
     bills = Counter()
     for event in events:
@@ -156,20 +186,17 @@ def projected_changes(events, selected, consumed, confirmed_bills):
         return sum(value for account, value in postings if account in selected)
 
     for event in sorted(events, key=lambda item: item.origin == "scenario"):
+        key = projection_key(event)
         if event.kind == "installment":
             amount = net(event.postings)
             if amount:
-                yield CashEvent(event.date, f"installment/{event.id}", forecast=amount)
+                yield CashEvent(event.date, key, forecast=amount)
+            continue
+        if key in consumed:
             continue
         if event.kind == "planned_transaction":
-            key = f"planned/{event.id}"
-            if key in consumed:
-                continue
             amount = _planned_delta(event, selected, consumed)
         else:
-            key = f"recurring_rule/{event.id}/{event.date}"
-            if key in consumed:
-                continue
             amount = net(event.postings)
             if event.origin != "actual" and amount < 0:
                 pair = event.date, event.postings[0][0], event.postings[1][0]
@@ -196,7 +223,7 @@ def settlements(records, through, as_of, selected, sources):
     )
     for record in records:
         key = record["id"]
-        if key in sources.held:
+        if sources.holds_commitment(key):
             continue
         source = record["account_id"]
         target = sources.destinations.get(key)
@@ -271,7 +298,7 @@ def settlements(records, through, as_of, selected, sources):
     return changes, warnings, bills
 
 
-def _summary(points):
+def cash_summary(points):
     shortage = cash_shortage(points, {})
     return {
         "closing_balance": str(points[-1]["balance"]),
@@ -338,6 +365,6 @@ def cash_month(
         opening_balance=str(opening),
         scenario_opening_balance=str(scenario_opening),
         days=days,
-        baseline=_summary(base_points),
-        scenario=_summary(scenario_points),
+        baseline=cash_summary(base_points),
+        scenario=cash_summary(scenario_points),
     )
