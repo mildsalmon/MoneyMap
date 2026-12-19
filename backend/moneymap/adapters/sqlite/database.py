@@ -21,6 +21,7 @@ from .allocation_migration import migrate_allocations
 from .loan_migration import migrate_loans
 from .valuation_migration import migrate_valuations
 from .project_migration import migrate_projects
+from .securities import migrate_dividends
 from .commitment_migration import migrate_commitments, migrate_planned_evidence
 from .living_categories import migrate_living_categories
 from .account_history import migrate_account_history
@@ -407,6 +408,7 @@ MIGRATIONS = (
     migrate_planned_evidence,
     migrate_valuations,
     migrate_projects,
+    migrate_dividends,
 )
 
 
