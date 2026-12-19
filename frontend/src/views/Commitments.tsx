@@ -1,10 +1,11 @@
+import { statisticsToday } from "./statisticsQuery";
 import { useMemo, useRef, useState } from "react";
 import { Link, useSearchParams, useBlocker } from "react-router-dom";
 import { api } from "../api";
 import { accountPickerModel } from "./TransactionAccountPicker";
 import { req, ApiError } from "../api/core";
 import type { Commitment, Details, Outflow, Report, Stage } from "../api/commitments";
-import { fmtWon, queryMonth, todayIso } from "../format";
+import { fmtWon, queryMonth } from "../format";
 import { useQuery } from "./scenarios/useQuery";
 import "./commitments.css";
 
@@ -26,7 +27,7 @@ function details(row: Commitment): Details {
 type Selection = { day: string; posting: string; stage: Stage; replace?: number };
 
 export function Commitments({ gen }: { gen: number }) {
-  const today = todayIso();
+  const today = statisticsToday();
   const [params, setParams] = useSearchParams();
   const month = queryMonth(params.get("month"), today);
   function setMonth(value: string) {

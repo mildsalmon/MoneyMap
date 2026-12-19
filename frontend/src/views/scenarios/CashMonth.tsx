@@ -1,6 +1,7 @@
+import { statisticsToday } from "../statisticsQuery";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { loadCashMonth, type Notice, type Summary } from "../../api/cashMonth";
-import { fmtWon, todayIso } from "../../format";
+import { fmtWon } from "../../format";
 import { useQuery } from "./useQuery";
 import { Payoff } from "./Payoff";
 import "./cash-month.css";
@@ -48,8 +49,9 @@ function Remaining({ date, rows }: { date: string; rows: Notice[] }) {
 export function CashMonth({ gen }: { gen: number }) {
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
+  const actual = Number(id) === 1;
   const payoff = params.get("payoff") === "1";
-  const today = todayIso();
+  const today = statisticsToday();
   const month = params.get("month") ?? today.slice(0, 7);
   const asOf = params.get("as_of_date") ?? today;
   const selected = [...new Set(params.getAll("account_ids").map(value => /^\d+$/.test(value) ? String(Number(value)) : value))];
@@ -70,7 +72,7 @@ export function CashMonth({ gen }: { gen: number }) {
   const query = useQuery(`cash:${id}:${report}:${gen}`, signal => loadCashMonth(Number(id), report, signal));
   const data = query.data;
   return <section className="cash-month">
-    <Link to={`/scenarios/${id}`}>시나리오 개요</Link>
+    {actual ? <Link to="/">홈으로 돌아가기</Link> : <Link to={`/scenarios/${id}`}>시나리오 개요</Link>}
     <h1>월간 현금표</h1>
     <Link to={`?${criteria}${payoff ? "" : "&payoff=1"}`}>{payoff ? "월간 현금표로 돌아가기" : "추가 상환 비교"}</Link>
     <div className="cash-filters">
@@ -97,10 +99,10 @@ export function CashMonth({ gen }: { gen: number }) {
         </fieldset>
         {!data.baseline || !data.scenario ? <p>현금 계정을 선택하세요.</p> : payoff ?
           <Payoff key={`${id}:${comparison}:${gen}`} sid={Number(id)} criteria={criteria} scenario={data.scenario_name} /> : <>
-          <p>월초 잔액은 전월 말 마감액입니다. 기준일 이후에는 각 안의 예상 잔액을 이월합니다. 부족은 일 마감 잔액으로 판단합니다.</p>
+          <p>월초 잔액은 전월 말 마감액입니다. 기준일 이후에는 예상 잔액을 이월합니다. 부족은 일 마감 잔액으로 판단합니다.</p>
           <div className="cash-totals">
-            <Totals label="기준안" name={data.baseline_name} opening={data.opening_balance} summary={data.baseline} />
-            <Totals label="비교안" name={data.scenario_name} opening={data.scenario_opening_balance} summary={data.scenario} />
+            <Totals label={actual ? "잔액 전망" : "기준안"} name={data.baseline_name} opening={data.opening_balance} summary={data.baseline} />
+            {!actual && <Totals label="비교안" name={data.scenario_name} opening={data.scenario_opening_balance} summary={data.scenario} />}
           </div>
           {data.warnings.length > 0 && <section className="cash-notice">
             <h2>확인이 필요한 일정</h2>
@@ -112,7 +114,7 @@ export function CashMonth({ gen }: { gen: number }) {
           <div className="table-scroll">
             <table className="ledger">
               <caption>기준일까지는 실제 거래를 반영합니다. 당일 미결제는 확정·예정·가정의 합계로, 예상 마감에 한 번만 반영합니다.</caption>
-              <thead><tr>{["날짜", "실제 증감", "실제 마감", "당일 미결제", "확정 일정", "기존 예정", "추가 가정", "기준안 마감", "비교안 마감"].map(label => <th key={label}>{label}</th>)}</tr></thead>
+              <thead><tr>{["날짜", "실제 증감", "실제 마감", "당일 미결제", "확정 일정", "기존 예정", ...(actual ? ["예상 마감"] : ["추가 가정", "기준안 마감", "비교안 마감"])].map(label => <th key={label}>{label}</th>)}</tr></thead>
               <tbody>{data.days.map(day => <tr key={day.date}>
                 <th scope="row">{day.date}
                   <div><Link id={`cash-${day.date}`} aria-label={`${day.date} 실제 거래`} to={`/transactions?start=${day.date}&end=${day.date}`}>거래</Link>
@@ -122,9 +124,9 @@ export function CashMonth({ gen }: { gen: number }) {
                 <td>{won(day.today_unsettled)}</td>
                 <td>{won(day.date >= asOf ? day.confirmed : null)}</td>
                 <td>{won(day.date >= asOf ? day.forecast : null)}</td>
-                <td>{won(day.date >= asOf ? day.assumptions : null)}</td>
+                {!actual && <td>{won(day.date >= asOf ? day.assumptions : null)}</td>}
                 <td className={BigInt(day.baseline_balance) < 0 ? "negative" : ""}>{won(day.baseline_balance)}</td>
-                <td className={BigInt(day.balance) < 0 ? "negative" : ""}>{won(day.balance)}</td>
+                {!actual && <td className={BigInt(day.balance) < 0 ? "negative" : ""}>{won(day.balance)}</td>}
               </tr>)}</tbody>
             </table>
           </div>

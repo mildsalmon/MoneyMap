@@ -37,12 +37,13 @@ async function loadCalendar(month: string, params: URLSearchParams, signal: Abor
   return { days, sum };
 }
 
-export function ExpenseCalendar({ month, ids, subtree, total, gen, weekStart, changeWeek }: {
+export function ExpenseCalendar({ month, ids, subtree, total, gen, weekStart, changeWeek, focusOnOpen = true }: {
+  focusOnOpen?: boolean;
   month: string; ids: number[]; subtree: boolean; total: bigint;
   gen: number; weekStart: WeekStart; changeWeek: (start: WeekStart) => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  useLayoutEffect(() => { heading.current?.focus(); }, [month]);
+  useLayoutEffect(() => { if (focusOnOpen) heading.current?.focus(); }, [month, focusOnOpen]);
   const expenseIds = [...ids].sort((left, right) => left - right).join(",");
   const params = new URLSearchParams({ month, account_ids: expenseIds, include_descendants: String(subtree) });
   const query = useQuery(`expense-days:${gen}:${params}`, signal => loadCalendar(month, params, signal));

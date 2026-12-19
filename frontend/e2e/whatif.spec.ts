@@ -383,11 +383,18 @@ whatIfTest("계정 원장과 대시보드 표가 화면 너비에 맞게 배치�
   await page.goto("/");
   await expect(page.locator(".strip .hero")).toHaveText("₩9,935,655");
 
-  // 1024px: 페이지 전체는 고정하고 계정 원장만 내부 스크롤한다.
+  // 1024px에서는 상단 메뉴 아래에 원장 전체가 들어간다.
   await page.setViewportSize({ width: 1024, height: 900 });
   await nav(page, "계정·개시잔액").click();
   await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 1024);
-  const ledgerOverflow = await page.locator(".accounts-ledger-wrap").first().evaluate(
+  const ledgerWrap = page.locator(".accounts-ledger-wrap").first();
+  await expect(ledgerWrap).toBeVisible();
+  expect(await ledgerWrap.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+
+  // 원장 최소 너비보다 좁아지면 표만 가로로 스크롤한다.
+  await page.setViewportSize({ width: 768, height: 900 });
+  await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 768);
+  const ledgerOverflow = await ledgerWrap.evaluate(
     (element) => element.scrollWidth > element.clientWidth,
   );
   expect(ledgerOverflow).toBe(true);

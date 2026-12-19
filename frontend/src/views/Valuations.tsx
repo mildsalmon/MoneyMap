@@ -1,9 +1,10 @@
+import { statisticsToday } from "./statisticsQuery";
 import { useRef, useState } from "react";
 import { Link, useBlocker, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { ApiError, req } from "../api/core";
 import { loadMark, type Mark } from "../api/valuations";
-import { fmtMoney, fmtWon, queryMonth, todayIso } from "../format";
+import { fmtMoney, fmtWon, queryMonth } from "../format";
 import { AccountHistoryLink } from "./AccountHistoryLink";
 import { useQuery } from "./scenarios/useQuery";
 import "./closing.css";
@@ -12,7 +13,7 @@ const won = (value: string | null) => value === null ? "계산 보류" : fmtWon(
 
 export function Valuations({ gen }: { gen: number }) {
   const [params, setParams] = useSearchParams();
-  const month = queryMonth(params.get("month"), todayIso());
+  const month = queryMonth(params.get("month"), statisticsToday());
   const id = params.get("account_id") ?? "";
   const accounts = useQuery(`valuation-accounts:${gen}`, api.accounts);
   const parents = new Set(accounts.data?.map(a => a.parent_id));

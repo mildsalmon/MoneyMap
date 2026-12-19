@@ -1,3 +1,7 @@
+import { statisticsToday } from "./statisticsQuery";
+import { HomeCash } from "./HomeCash";
+import { Outlook } from "./Outlook";
+import { Shortcuts } from "./Tasks";
 import { Link } from "react-router-dom";
 import { DashboardExpenses } from "./DashboardExpenses";
 import { rankExpenses } from "./expenseRanks";
@@ -7,7 +11,7 @@ import { ArrowDownLeft, ArrowUpRight, CalendarDays, PenLine, Repeat, ScrollText,
 import "./dashboard.css";
 import { DashboardBalances } from "./DashboardBalances";
 import { api, chartToggles } from "../api";
-import { fmtWon, todayIso } from "../format";
+import { fmtWon } from "../format";
 import { ProjectionChart } from "../chart/ProjectionChart";
 import type { ViewProps } from "../App";
 import { useQuery } from "./scenarios/useQuery";
@@ -26,17 +30,18 @@ function ClosingLinks() {
 }
 
 export function Dashboard({ gen, go }: ViewProps) {
-  const [months, setMonths] = useState(12);
-  const supportQuery = useQuery(`dashboard-inputs:${gen}`, signal => Promise.all([api.accounts(signal), api.transactions(1, signal, true), api.rules(1, signal)]));
-  const balancesQuery = useQuery(`dashboard-balances:${gen}`, api.dashboardBalances);
-  const projectionQuery = useQuery(`dashboard-projection:${months}:${gen}`, signal => api.projection(months, chartToggles.get(), signal));
+  const [months, setMonths] = useState(3);
+  const today = statisticsToday();
+  const supportQuery = useQuery(`dashboard-inputs:${today}:${gen}`, signal => Promise.all([api.accounts(signal), api.transactions(1, signal, true), api.rules(1, signal)]));
+  const balancesQuery = useQuery(`dashboard-balances:${today}:${gen}`, api.dashboardBalances);
+  const projectionQuery = useQuery(`dashboard-projection:${today}:${months}:${gen}`, signal => api.projection(months, chartToggles.get(), signal));
   const accounts = supportQuery.data?.[0] ?? [];
   const txns = supportQuery.data?.[1] ?? [];
   const rulesCount = supportQuery.data?.[2].length ?? 0;
   const balances = balancesQuery.data;
   const series = projectionQuery.data?.series.filter(series => series.points.length > 0);
 
-  const period = historyPreset("this-month");
+  const period = historyPreset("this-month", today);
   const month = period.start.slice(0, 7);
   const accountById = useMemo(() => new Map(accounts.map(a => [a.id, a])), [accounts]);
 
@@ -101,6 +106,7 @@ export function Dashboard({ gen, go }: ViewProps) {
             </button>
           )}
           <p style={{ color: "var(--faint)", fontSize: 12, marginTop: 10 }}>완료하면 이 자리에 순자산 차트가 나타납니다</p>
+          <Shortcuts />
           <ClosingLinks />
         </div>
       </div>
@@ -111,24 +117,18 @@ export function Dashboard({ gen, go }: ViewProps) {
     <div className="dashboard-page">
       <header className="dashboard-heading">
         <div>
-          <h1>나의 자산 한눈에</h1>
-          <p>원화(KRW) 기준 · 분개와 계정이 모두 원화인 거래만 집계합니다.</p>
+          <p>원화(KRW) 기준 · 모든 항목과 계정이 원화인 거래만 합산해요.</p>
         </div>
-        <time dateTime={todayIso()}><CalendarDays size={16} aria-hidden="true" />{new Intl.DateTimeFormat("ko-KR", { year: "numeric", month: "long", day: "numeric", weekday: "short" }).format(new Date(`${todayIso()}T12:00:00`))}</time>
+        <time dateTime={today}><CalendarDays size={16} aria-hidden="true" />{new Intl.DateTimeFormat("ko-KR", { year: "numeric", month: "long", day: "numeric", weekday: "short" }).format(new Date(`${today}T12:00:00`))}</time>
       </header>
-      <ClosingLinks />
       {supportQuery.error && <p className="banner err" role="alert">장부 정보를 불러오지 못했습니다. {supportQuery.error} <button className="btn secondary" onClick={supportQuery.reload}>다시 불러오기</button></p>}
       {!supportQuery.data && !supportQuery.error && <p role="status">장부 정보 확인 중…</p>}
-      <div className="dashboard-workspace">
-        <div className="dashboard-overview">
-          <div className="strip">
-            <div className="cell">
-              <span className="dashboard-metric-icon" aria-hidden="true"><Wallet size={23} /></span>
-              <span className="metric-label" aria-hidden="true">순자산 (오늘)</span>
-              <h2 className="hero" aria-label={`대시보드, 오늘 순자산 ${balances ? fmtWon(balances.net_worth) : "확인 중"}`}>
-                {balances ? fmtWon(balances.net_worth) : "…"}
-              </h2>
-            </div>
+      <div className="strip">
+        <Outlook current={balances?.net_worth} points={series?.find(row => row.kind === "baseline")?.points}
+          loading={!projectionQuery.data && !projectionQuery.error} />
+        <Shortcuts />
+        {hasAccounts && hasOpening && <HomeCash gen={gen} today={today} />}
+        <div className="monthly-totals">
             <div className="cell">
               <span className="dashboard-metric-icon" aria-hidden="true"><ArrowDownLeft size={23} /></span>
               <span className="metric-label">이번 달 수입</span>
@@ -144,8 +144,11 @@ export function Dashboard({ gen, go }: ViewProps) {
               <span className="metric-label">이번 달 순수입</span>
               <div className="v num">{supportQuery.data ? fmtWon(income - expense) : "…"}</div>
             </div>
-          </div>
-
+        </div>
+      </div>
+      <ClosingLinks />
+      <div className="dashboard-workspace">
+        <div className="dashboard-overview">
           <section className="dashboard-projection" aria-labelledby="dashboard-projection-heading">
             <div className="dashboard-panel-heading">
               <div><h2 id="dashboard-projection-heading">자산의 흐름</h2><p>기록에서 시작해 앞으로의 순자산까지</p></div>
@@ -167,7 +170,7 @@ export function Dashboard({ gen, go }: ViewProps) {
               {projectionQuery.error && <p role="alert">전망을 불러오지 못했습니다. {projectionQuery.error} <button className="btn secondary" onClick={projectionQuery.reload}>다시 계산</button></p>}
               {!projectionQuery.data && !projectionQuery.error && <p role="status">전망 계산 중…</p>}
               {projectionQuery.data && series?.length === 0 && <p>표시할 전망이 없습니다.</p>}
-              {series && series.length > 0 && <ProjectionChart series={series} today={todayIso()} />}
+              {series && series.length > 0 && <ProjectionChart series={series} today={today} />}
             </div>
           </section>
         </div>
@@ -190,7 +193,7 @@ export function Dashboard({ gen, go }: ViewProps) {
       </div>
 
       {/* 모든 계정과 월별 지출을 생략 없이 표시한다. */}
-      <div className="two">
+      <div className="two" id="balance-detail" tabIndex={-1}>
         <DashboardBalances accounts={accounts} balances={balances}
           ready={!!supportQuery.data && !!balances} unavailable={!!supportQuery.error || !!balancesQuery.error}
           error={balancesQuery.error} reload={balancesQuery.reload} />

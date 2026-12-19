@@ -4,6 +4,10 @@ All notable changes to MoneyMap are documented in this file.
 
 ## Unreleased
 
+- Start with net worth, a three-month outlook, and the upcoming balance changes for one KRW account. Set a minimum balance on the home screen or try an extra expense without creating a transaction.
+- Search **전체 기능** for 16 everyday tasks, save browser favorites, and follow worked examples and next steps. The [Korean quick guide](docs/first-steps.md) includes local shortcuts.
+- Open **지출 달력** directly and keep the selected month when moving to settlement review. The transaction list accepts an optional `month=YYYY-MM` filter so the calendar only loads that month.
+
 - Open **월 배분표** from **월별 급여표** for the month the pay reached your account, even when you earned it in a different month.
 - Open **월별 납부 일정** from **할부 관리**. For a manual schedule, choose a payment date and withdrawal account to include the expected outflow in **월간 현금표**. Reloading the schedule keeps the selected month.
 - On a phone, **분개 연결** brings the loan editor into view, and the expense calendar keeps refund signs with the amount. In **추가 상환 비교**, you can change **조회 월** without clearing your inputs or results.

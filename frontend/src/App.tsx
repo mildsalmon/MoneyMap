@@ -1,6 +1,8 @@
-import { Routes, Route, useNavigate, useLocation, useMatch } from "react-router-dom";
+import { CalendarPage } from "./views/CalendarPage";
+import { Tasks, TaskGuide } from "./views/Tasks";
+import { Link, Routes, Route, useNavigate, useLocation, useMatch } from "react-router-dom";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeftRight, BarChart3, Workflow, CreditCard, FolderTree, GitBranch, PenLine, Repeat, ScrollText } from "lucide-react";
+import { Map as MapIcon, Plus, PenLine } from "lucide-react";
 import { api } from "./api";
 import { Valuations } from "./views/Valuations";
 import { NetWorth } from "./views/NetWorth";
@@ -31,17 +33,17 @@ import { CashMonth } from "./views/scenarios/CashMonth";
 
 export type View = "dashboard" | "statistics" | "flow" | "input" | "history" | "accounts" | "rules" | "scenarios" | "installments" | "fx";
 
-const NAV: { id: View; label: string; icon: typeof BarChart3 }[] = [
-  { id: "dashboard", label: "대시보드", icon: BarChart3 },
-  { id: "statistics", label: "통계", icon: BarChart3 },
-  { id: "flow", label: "자금 흐름", icon: Workflow },
-  { id: "input", label: "거래 입력", icon: PenLine },
-  { id: "history", label: "거래 내역", icon: ScrollText },
-  { id: "accounts", label: "계정·개시잔액", icon: FolderTree },
-  { id: "fx", label: "외화 원장", icon: ArrowLeftRight },
-  { id: "installments", label: "할부 관리", icon: CreditCard },
-  { id: "rules", label: "반복 규칙", icon: Repeat },
-  { id: "scenarios", label: "시나리오", icon: GitBranch },
+const NAV: { id: View; label: string }[] = [
+  { id: "dashboard", label: "대시보드" },
+  { id: "statistics", label: "통계" },
+  { id: "flow", label: "자금 흐름" },
+  { id: "input", label: "거래 입력" },
+  { id: "history", label: "거래 내역" },
+  { id: "accounts", label: "계정·개시잔액" },
+  { id: "fx", label: "외화 원장" },
+  { id: "installments", label: "할부 관리" },
+  { id: "rules", label: "반복 규칙" },
+  { id: "scenarios", label: "시나리오" },
 ];
 
 export interface Toast {
@@ -56,7 +58,8 @@ export function App() {
   const onReconciliation = useMatch("/accounts/reconciliation/*") !== null;
   const onFlow = useMatch("/money-flow/*") !== null;
   const projects = useMatch("/transactions/projects");
-  const onHistory = useMatch("/transactions") !== null || !!projects;
+  const historyList = useMatch("/transactions") !== null;
+  const onHistory = historyList || !!projects;
   const salaryAlias = useMatch("/salaries");
   const onSalaries = useMatch("/transactions/salaries") !== null || !!salaryAlias;
   const onRules = useMatch("/rules/*") !== null;
@@ -65,6 +68,12 @@ export function App() {
   const onStatistics = useMatch("/statistics/*") !== null;
   const view = onStatistics ? "statistics" : location.pathname.startsWith("/fx/") ? "fx" : onClosing ? "dashboard" : onRules ? "rules" : onFlow ? "flow" : onReconciliation ? "accounts" : location.pathname.startsWith("/scenarios") ? "scenarios" : onHistory || onSalaries || /^\/transactions\/\d+\/edit$/.test(location.pathname) ? "history" : (Object.keys(paths) as View[]).find(key => paths[key] === location.pathname);
   const setView = (next: View) => navigate(paths[next]);
+  const activeMenu = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    activeMenu.current?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [view]);
+  const main = useRef<HTMLElement>(null);
+  useEffect(() => { if (!historyList) main.current?.scrollTo(0, 0); }, [location.pathname, historyList]);
   const [online, setOnline] = useState(true);
   const [status, setStatus] = useState<Awaited<ReturnType<typeof api.status>> | null>(null);
   const [banner, setBanner] = useState<{ id: number; date: string; description: string }[]>([]);
@@ -87,7 +96,8 @@ export function App() {
   const scenarioOverview = useMatch("/scenarios/:id");
   const cashMonth = useMatch("/scenarios/:id/cash-month");
   const onScenarioReport = onScenarioList || !!cashMonth || (!!scenarioOverview && scenarioOverview.params.id !== "archived");
-  const readOnlyEntry = onInput || view === "dashboard" || onRules || onHistory || onSalaries
+  const onTasks = useMatch("/tasks") !== null;
+  const readOnlyEntry = onTasks || onInput || view === "dashboard" || onRules || onHistory || onSalaries
     || onFlow || onStatistics || onReconciliation || view === "fx" || onScenarioReport;
   const didMaterialize = useRef(false);
   useEffect(() => {
@@ -127,31 +137,36 @@ export function App() {
   return (
     <div className="shell">
       <aside className="side">
-        <div className="logo"><span className="brand-mark" aria-hidden="true"><BarChart3 size={19} strokeWidth={2} /></span>MoneyMap</div>
+        <Link className="logo" to="/"><MapIcon size={25} aria-hidden="true" />MoneyMap</Link>
+        <Link className="all-tasks" to="/tasks" aria-current={onTasks ? "page" : undefined}>전체 기능</Link>
         <nav aria-label="주 메뉴">
-          {NAV.map(({ id, label, icon: Icon }) => (
-            <button key={id} className={view === id ? "on" : ""}
+          {NAV.map(({ id, label }) => (
+            <button key={id} ref={view === id ? activeMenu : undefined} className={view === id ? "on" : ""}
               aria-current={view === id ? "page" : undefined} onClick={() => setView(id)}>
-              <Icon size={15} strokeWidth={1.8} /> {label}
+              {label}
             </button>
           ))}
         </nav>
-        <div className="health">
-          {status ? (
-            <>
-              {status.trial_balance_ok ? "✓ 검산 정상" : <span style={{ color: "var(--danger)" }}>✗ 검산 불일치</span>}
-              <br />
-              {status.last_backup ? `✓ 백업: ${status.last_backup}` : <span className="m">백업 없음</span>}
-              <br />
-              <span className="m">마지막 입력: {status.last_entry ?? "—"}</span>
-            </>
-          ) : (
-            <span className="m">상태 확인 중…</span>
-          )}
-        </div>
+        <Link className="record-entry" to="/transactions/new"><Plus size={17} aria-hidden="true" />거래 기록</Link>
+        <details className="book-status">
+          <summary>{status && !status.trial_balance_ok ? "검산 불일치" : "장부 상태"}</summary>
+          <div className="health">
+            {status ? (
+              <>
+                {status.trial_balance_ok ? "✓ 검산 정상" : <span style={{ color: "var(--danger)" }}>✗ 검산 불일치</span>}
+                <br />
+                {status.last_backup ? `✓ 백업: ${status.last_backup}` : <span className="m">백업 없음</span>}
+                <br />
+                <span className="m">마지막 입력: {status.last_entry ?? "—"}</span>
+              </>
+            ) : (
+              <span className="m">상태 확인 중…</span>
+            )}
+          </div>
+        </details>
       </aside>
 
-      <main className="main">
+      <main className="main" ref={main}>
         {!online && (
           <div className="banner err">
             백엔드에 연결할 수 없습니다 — <code>scripts/dev.sh</code>가 실행 중인지 확인하세요.
@@ -183,10 +198,13 @@ export function App() {
           </div>
         )}
 
+        <TaskGuide />
         <Routes>
+          <Route path="/tasks" element={<Tasks />} />
           <Route path="/valuations" element={<Valuations gen={gen} />} />
           <Route path="/net-worth" element={<NetWorth gen={gen} />} />
           <Route path="/" element={<Dashboard {...viewProps} />} />
+          <Route path="/money-flow/calendar" element={<CalendarPage gen={gen} />} />
           <Route path="/money-flow" element={<MoneyFlow gen={gen} />} />
           <Route path="/statistics/expense-review" element={<ExpenseReview />} />
           <Route path="/statistics/allocations" element={<Allocations gen={gen} />} />

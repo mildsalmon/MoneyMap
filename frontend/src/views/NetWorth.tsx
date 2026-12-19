@@ -1,3 +1,4 @@
+import { statisticsToday } from "./statisticsQuery";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { loadComparison, type Cause, type Close, type Comparison } from "../api/netWorth";
@@ -73,7 +74,7 @@ function Causes({ data }: { data: Comparison }) {
 
 export function NetWorth({ gen }: { gen: number }) {
   const [params, setParams] = useSearchParams();
-  const end = queryMonth(params.get("end"), historyPreset("last-month").end);
+  const end = queryMonth(params.get("end"), historyPreset("last-month", statisticsToday()).end);
   const start = queryMonth(params.get("start"), historyPreset("last-month", end + "-01").start);
   const [error, setError] = useState("");
   const query = useQuery(`closing:${start}:${end}:${gen}`, signal => loadComparison(start, end, signal));

@@ -1,7 +1,8 @@
+import { statisticsToday } from "./statisticsQuery";
 import { useRef, useState } from "react";
 import { Link, useBlocker, useSearchParams } from "react-router-dom";
 import { ApiError, req } from "../api/core";
-import { fmtWon, queryMonth, todayIso } from "../format";
+import { fmtWon, queryMonth } from "../format";
 import { useQuery } from "./scenarios/useQuery";
 import { monthEnd } from "./categoryTrends";
 import { AccountHistoryLink } from "./AccountHistoryLink";
@@ -133,7 +134,7 @@ function toggle(ids: number[], id: number) {
 
 export function Allocations({ gen }: { gen: number }) {
   const [params, setParams] = useSearchParams();
-  const month = queryMonth(params.get("month"), todayIso());
+  const month = queryMonth(params.get("month"), statisticsToday());
   const [months, setMonths] = useState("3");
   const [basis, setBasis] = useState("salary_only");
   const [rounding, setRounding] = useState("half_up");

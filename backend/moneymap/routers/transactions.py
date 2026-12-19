@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import calendar
 import datetime
 
 
@@ -76,9 +77,18 @@ def list_transactions(
     request: Request,
     scenario_id: int = Query(default=1, ge=1, le=1),
     exact_minor: bool = False,
+    month: str | None = Query(default=None, pattern=r"^[0-9]{4}-[0-9]{2}$"),
 ):
+    start = end = None
+    if month is not None:
+        try:
+            start = datetime.date.fromisoformat(month + "-01")
+        except ValueError as exc:
+            raise HTTPException(422, detail="올바른 연월을 입력하세요") from exc
+        end = start.replace(day=calendar.monthrange(start.year, start.month)[1])
     items = [
-        t.model_dump() for t in repos(request)["txns"].find_by_scenario(scenario_id)
+        t.model_dump()
+        for t in repos(request)["txns"].find_by_scenario(scenario_id, start, end)
     ]
     if exact_minor:
         exchanges = {
