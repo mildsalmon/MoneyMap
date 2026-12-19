@@ -45,6 +45,12 @@ test("월말 부분합과 평가 누락을 표시하고 정정한 평가의 증�
     await page.getByRole("link", { name: /^급여/ }).click();
     await expect(page.getByRole("row").filter({ hasText: "월말 검산 10" })).toBeVisible();
     await expect(page.getByRole("row").filter({ hasText: "월말 검산 100" })).toHaveCount(0);
+    await post("/valuations", { account_id: fund, month: "2026-01", version: 1, amount: "45", income_confirmed: false });
+    await page.goto("/net-worth?start=2025-12&end=2026-01");
+    await expect(page.getByText(/수익과 비용을 구분 중인 달/)).toBeVisible();
+    await expect(metric("순자산 증감")).toContainText("+₩15");
+    await expect(metric("순수입")).toContainText("계산 보류");
+    await expect(metric("평가 변동")).toContainText("계산 보류");
     expect(writes).toEqual([]);
   });
 });

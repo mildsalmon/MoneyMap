@@ -17,7 +17,7 @@ export type Cause = Account & {
 export type Comparison = {
   opening: Close; closing: Close; change: string | null; net_income: string | null;
   valuation_change: string | null; exchange_change: string | null; other: string | null;
-  fill_mismatch: boolean; changes: Cause[]; income_sources: Cause[]; equity_sources: Cause[]; unresolved: Cause[];
+  fill_mismatch: boolean; income_unconfirmed: boolean; changes: Cause[]; income_sources: Cause[]; equity_sources: Cause[]; unresolved: Cause[];
 };
 
 const validAccount = (a: Account) => Number.isSafeInteger(a?.account_id) && typeof a.name === "string";
@@ -32,7 +32,7 @@ export async function loadComparison(start: string, end: string, signal: AbortSi
   if (start >= end) throw new Error("비교월은 기준월보다 뒤여야 합니다.");
   const result = await req<Comparison>(`/net-worth?start=${start}&end=${end}`, { signal });
   if (!validClose(result?.opening, start) || !validClose(result?.closing, end)
-    || typeof result.fill_mismatch !== "boolean"
+    || typeof result.income_unconfirmed !== "boolean"
     || ![result.change, result.net_income, result.valuation_change, result.exchange_change, result.other].every(exactOrMissing)
     || typeof result.fill_mismatch !== "boolean"
     || ![result.changes, result.income_sources, result.equity_sources, result.unresolved].every(rows =>

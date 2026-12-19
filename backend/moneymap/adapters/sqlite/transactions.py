@@ -241,6 +241,9 @@ class SqliteTransactionRepository:
                 self._conn.rollback()
                 return False
             self._conn.execute("DELETE FROM postings WHERE txn_id=?", (txn_id,))
+            # Replacing a posting keeps its transaction alive for reconciliation.
+            # A deleted transaction's numeric ID, however, can be reused by SQLite.
+            self._conn.execute("UPDATE fills SET transaction_id=NULL WHERE transaction_id=?", (txn_id,))
             self._conn.execute("DELETE FROM transactions WHERE id=?", (txn_id,))
             self._conn.commit()
             return True

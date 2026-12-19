@@ -98,7 +98,14 @@ def compare(conn, start, end):
     }
 
     first_day = date.fromisoformat(first) + timedelta(days=1)
-    fills = fill_earnings(conn, tracked, first_day.isoformat(), last)
+    fills = fill_earnings(conn, first_day.isoformat(), last)
+    income_unconfirmed = (
+        conn.execute(
+            "SELECT 1 FROM valuations WHERE month>? AND month<=? AND NOT income_confirmed LIMIT 1",
+            (start, end),
+        ).fetchone()
+        is not None
+    )
     initial, final = defaultdict(int), defaultdict(int)
     flows, earnings, equity = defaultdict(int), defaultdict(int), defaultdict(int)
     invalid_open, invalid_close, unresolved = set(), set(), set()
@@ -141,10 +148,17 @@ def compare(conn, start, end):
         else:
             won = to_won(minor, currency, rates.get((currency, day)))
         if row["id"] in fills:
-            # Remove recovered capital from both sides so the same amount
-            # cannot reappear as a spurious negative valuation change.
+            # A mark replaces book value, so only profit affects its flow.
+            # Unmarked assets retain the full cash flow: recovered principal
+            # belongs in the residual, never in income or exchange gains.
             profit = fills[row["id"]]
-            won = None if profit is None else (profit if kind == "asset" else -profit)
+            if profit is None:
+                unresolved.add(key)
+                continue
+            if kind in ("income", "expense"):
+                won = -profit
+            elif key in tracked:
+                won = profit
         if mismatch or won is None:
             unresolved.add(key)
         elif kind in ("asset", "liability"):
@@ -167,14 +181,15 @@ def compare(conn, start, end):
 
     net_income = (
         None
-        if any(accounts[k]["type"] in ("income", "expense") for k in unresolved)
+        if income_unconfirmed
+        or any(accounts[k]["type"] in ("income", "expense") for k in unresolved)
         else sum(earnings.values())
     )
     gain = exchange = delta = other = None
     changes = []
     if not opening["missing"] and not closing["missing"]:
         delta = int(closing["net_worth"]) - int(opening["net_worth"])
-        if not unresolved:
+        if not unresolved and not income_unconfirmed:
             gain = exchange = 0
             for key, account in accounts.items():
                 currency = account["currency"]
@@ -209,7 +224,7 @@ def compare(conn, start, end):
         income_sources=[
             item(k, "income", v)
             for k, v in sorted(earnings.items())
-            if k not in unresolved
+            if k not in unresolved and not income_unconfirmed
         ],
         equity_sources=[
             item(k, "equity", v)
@@ -217,5 +232,6 @@ def compare(conn, start, end):
             if k not in unresolved
         ],
         unresolved=[item(k, "unresolved", None) for k in sorted(unresolved)],
+        income_unconfirmed=income_unconfirmed,
         fill_mismatch=any(n is None for n in fills.values()),
     )
