@@ -139,6 +139,8 @@ export function Statistics({ gen }: ViewProps) {
           <Metric label="조회 시작 직전 순자산" value={data.summary.opening_net_worth} /><Metric label="기간 순자산 변화" value={data.summary.net_worth_change} /><Metric label="자본 변동 · 개시잔액 등" value={data.summary.capital_change} />
         </dl><p className="muted">순자산 변화 = 수입 − 지출 + 자본 변동. 수지는 저축액이나 통장 현금 흐름과 다를 수 있습니다.</p>
         {!data.transaction_count && <p role="status">이 기간의 원화 거래 기록이 없습니다. 이전 기록의 기간말 잔액은 유지됩니다.</p>}
+        {start.slice(0, 7) === end.slice(0, 7) &&
+          <Link className="start-link" to={"/money-flow/calendar?month=" + end.slice(0, 7)}>이 달 전체를 달력에서 보기 →</Link>}
         <h2>월별 추이</h2><MonthlyFlow rows={data.monthly} />
         <div className="statistics-tables"><AccountTable data={data} kind="income" title="기간 수입 구성" /><AccountTable data={data} kind="expense" title="기간 지출 구성" />
           <AccountTable data={data} kind="asset" title="기간말 자산 구성" /><AccountTable data={data} kind="liability" title="기간말 부채 구성" /></div>

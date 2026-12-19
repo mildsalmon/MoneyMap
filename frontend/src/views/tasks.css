@@ -16,20 +16,31 @@
 .task-list small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 4px; font-weight: 500; }
 .task-list button { display: grid; place-items: center; width: 44px; height: 44px; color: var(--muted); border: none; background: transparent; border-radius: 50%; }
 .task-list button[aria-pressed=true], .task-list button:hover { color: var(--accent); background: var(--accent-soft); }
-.task-guide { background: var(--accent-soft); padding: 6px 20px; border-radius: 16px; margin: 0 auto 22px; justify-content: space-between; }
-.task-guide summary { cursor: pointer; color: var(--accent); min-height: 44px; font-size: 15px; font-weight: 700; gap: 8px; }
+.task-guide { justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 10px; }
+.task-guide summary { cursor: pointer; color: var(--muted); min-height: 44px; word-break: keep-all; font-size: 14px; font-weight: 700; gap: 8px; }
 .task-guide summary::after { content: "+"; margin-left: 4px; }
 .task-guide [open] summary::after { content: "−"; }
 .task-guide p { font-size: 14px; margin: 0 0 8px; line-height: 1.65; word-break: keep-all; }
 .task-guide strong { color: var(--accent); margin-right: 4px; }
-.task-guide a { min-height: 44px; gap: 3px; flex: none; color: var(--accent); text-decoration: none; font-weight: 650; }
+.task-guide a { font-size: 13px; min-height: 44px; gap: 3px; flex: none; color: var(--accent); text-decoration: none; font-weight: 650; }
 .task-shortcuts { display: grid; grid-template-columns: repeat(5, 1fr); margin: 20px auto 32px; max-width: 800px; }
 .task-shortcuts a { display: grid; justify-items: center; gap: 9px; text-decoration: none; color: var(--ink); font-weight: 600; }
 .task-shortcuts svg { width: 52px; height: 52px; padding: 14px; border-radius: 19px; }
 .task-shortcuts a:hover svg { color: white; background: var(--accent); }
 @media (max-width: 720px) {
-  .task-guide { display: block; padding: 4px 14px; margin-bottom: 16px; }
+  .task-guide { margin-bottom: 8px; }
   .task-guide p { font-size: 13px; margin-bottom: 4px; }
   .task-shortcuts { font-size: 12px; gap: 2px; }
   .task-shortcuts svg { width: 44px; height: 44px; padding: 11px; }
+}
+.tasks h2 { font-size: 18px; margin: 26px 0 12px; }
+.task-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.task-filters .btn { border-radius: 24px; border-color: var(--line); background: white; min-height: 44px; }
+.task-filters [aria-pressed=true] { background: var(--ink); color: white; }
+.task-guide summary small { font-size: 12px; font-weight: 500; }
+.task-guide details[open] { background: white; padding: 4px 16px; border-radius: 14px; }
+.main:has(.salary) .task-guide { max-width: 960px; margin-inline: auto; }
+@media (max-width: 720px) {
+  .task-filters { gap: 5px; }
+  .task-filters .btn { padding: 6px 12px; }
 }

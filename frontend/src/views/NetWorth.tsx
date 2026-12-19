@@ -1,3 +1,4 @@
+import { offsetMonth } from "./categoryTrends";
 import { statisticsToday } from "./statisticsQuery";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -94,6 +95,18 @@ export function NetWorth({ gen }: { gen: number }) {
       <label>기준월<input required name="start" type="month" min="0001-01" max="9999-12" defaultValue={start} /></label>
       <label>비교월<input required name="end" type="month" min="0001-01" max="9999-12" defaultValue={end} /></label>
       <button className="btn primary">두 달 비교</button>
+      <div className="start-actions">
+        {[[1, "직전 달과 비교"], [12, "작년 같은 달과 비교"]].map(([n, label]) =>
+          <button type="button" className="btn secondary" key={label} disabled={end <= "0001-12"}
+            onClick={e => {
+              const form = e.currentTarget.form!;
+              const base = form.elements.namedItem("start") as HTMLInputElement;
+              const target = form.elements.namedItem("end") as HTMLInputElement;
+              if (!queryMonth(target.value, "") || target.value <= "0001-12") return setError("비교월을 확인하세요.");
+              base.value = offsetMonth(target.value, -Number(n));
+              form.requestSubmit();
+            }}>{label}</button>)}
+      </div>
     </form>
     {(error || query.error) && <p role="alert">{error || query.error}</p>}
     {!query.error && !query.data && <p role="status">결산 조회 중…</p>}

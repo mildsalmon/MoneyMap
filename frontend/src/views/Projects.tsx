@@ -137,6 +137,10 @@ export function Projects() {
       {data && (
         <fieldset disabled={busy || !!pending}>
           <div className="fields">
+            {saved && <button className="btn primary" disabled={dirty} onClick={() => {
+              open();
+              setTab('계획');
+            }}>새 목돈 계획</button>}
             <label>
               프로젝트 선택
               <select
@@ -158,7 +162,7 @@ export function Projects() {
             {tabs.map((t) => (
               <button
                 key={t}
-                className={tab === t ? 'btn' : 'btn secondary'}
+                className={tab === t ? 'btn primary' : 'btn secondary'}
                 aria-pressed={tab === t}
                 onClick={() => setTab(t)}
               >
@@ -170,15 +174,15 @@ export function Projects() {
             <section className="panel">
               <label>
                 프로젝트 이름
-                <input value={draft.title} maxLength={100} onChange={(e) => edit((p) => (p.title = e.target.value))} />
+                <input placeholder="예: 이사 준비" value={draft.title} maxLength={100} onChange={(e) => edit((p) => (p.title = e.target.value))} />
               </label>
-              <h2>조달원별 한도</h2>
+              <h2>돈을 마련할 곳</h2>
               {draft.sources.map((s, j) => (
                 <div className="fields" key={j}>
                   <label>
                     조달원 이름
                     <input
-                      value={s.name}
+                      placeholder="예: 적금 만기" value={s.name}
                       maxLength={100}
                       onChange={(e) => edit((p) => (p.sources[j].name = e.target.value))}
                     />
@@ -241,7 +245,7 @@ export function Projects() {
                       <label>
                         단계 이름
                         <input
-                          value={stage.name}
+                          placeholder="예: 계약금" value={stage.name}
                           maxLength={100}
                           onChange={(e) => update((s) => (s.name = e.target.value))}
                         />
@@ -409,7 +413,7 @@ export function Projects() {
             </button>
           )}
           <div className="fields">
-            <button className="btn" disabled={!dirty} onClick={save}>
+            <button className="btn primary" disabled={!dirty} onClick={save}>
               프로젝트 저장
             </button>
             {dirty && (

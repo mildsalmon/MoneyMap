@@ -39,7 +39,7 @@ export function RuleForm({
   const save = async () => {
     setErr("");
     const { value } = commaInput(amount);
-    if (!value || from === "" || to === "") return;
+    if (!value || !from || !to || from === to) return;
     try {
       const r = await saveRule({
         description: desc.trim(),
@@ -61,12 +61,12 @@ export function RuleForm({
       <div className="field"><label htmlFor={`${idPrefix}-description`}>내역</label>
         <input id={`${idPrefix}-description`} className="rule-description" value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="예: 월급" /></div>
       <div className="field"><label htmlFor={`${idPrefix}-from`}>어디서 (from)</label>
-        <select id={`${idPrefix}-from`} value={from} onChange={(e) => setFrom(Number(e.target.value))}>
+        <select id={`${idPrefix}-from`} value={from} onChange={(e) => setFrom(Number(e.target.value) || "")}>
           <option value="">선택</option>
           {accountTree(accounts).map(row => row.account).filter((a) => !a.is_system && isPostable(accounts, a)).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
         </select></div>
       <div className="field"><label htmlFor={`${idPrefix}-to`}>어디로 (to)</label>
-        <select id={`${idPrefix}-to`} value={to} onChange={(e) => setTo(Number(e.target.value))}>
+        <select id={`${idPrefix}-to`} value={to} onChange={(e) => setTo(Number(e.target.value) || "")}>
           <option value="">선택</option>
           {accountTree(accounts).map(row => row.account).filter((a) => !a.is_system && isPostable(accounts, a)).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
         </select></div>
@@ -79,7 +79,8 @@ export function RuleForm({
           {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => <option key={d} value={d}>{d}일</option>)}
         </select></div>
       <button className="btn primary" onClick={save}
-        disabled={!commaInput(amount).value || from === "" || to === ""}>규칙 추가</button>
+        disabled={!commaInput(amount).value || !from || !to || from === to}>규칙 추가</button>
+      {!!from && from === to && <p role="alert">서로 다른 두 항목을 선택하세요.</p>}
       {err && <span className="err" role="alert" style={{ color: "var(--danger)", fontSize: 12 }}>{err}</span>}
     </div>
   );
@@ -118,6 +119,8 @@ export function Rules({ gen, refresh, showToast }: ViewProps) {
         }} />}
       {!editing && <div className="panel rules-workspace" style={{ marginBottom: 20 }}>
         <h2 className="panel-heading">새 규칙</h2>
+        {query.data && !accounts.some(a => !a.is_system && isPostable(accounts, a))
+          && <Link className="start-link" to="/accounts">자동 기록에 쓸 통장과 항목 만들기 →</Link>}
         <RuleForm scenarioId={ACTUAL_SCENARIO_ID} accounts={accounts} onSaved={(r) => {
           refresh();
           showToast(`규칙 "${r.description || humanSchedule(r.schedule.spec)}" 등록됨 — 다음 실행일부터 자동 기록`);

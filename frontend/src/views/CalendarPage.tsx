@@ -1,3 +1,4 @@
+import { MonthSteps } from "./MonthSteps";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { queryMonth } from "../format";
@@ -28,6 +29,7 @@ export function CalendarPage({ gen }: { gen: number }) {
     <div className="mf-controls">
       <label>조회 월<input type="month" min="0001-01" max={today.slice(0, 7)} value={month}
         onChange={event => { setParams({ month: event.target.value }, { replace: true }); }} /></label>
+      <MonthSteps month={month} max={today.slice(0, 7)} choose={value => setParams({ month: value }, { replace: true })} />
       <label>지출 분류<select value={category} onChange={event => setParams({ month, category: event.target.value }, { replace: true })}>
         <option value="">모두 선택</option>
         {missing && <option value={category} disabled>선택한 분류</option>}

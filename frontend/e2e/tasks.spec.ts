@@ -15,7 +15,7 @@ test("빈 장부에서 월급을 검색하고 급여 안내를 연다", async ({
   await page.goto("/");
   await page.getByRole("link", { name: "전체 기능", exact: true }).first().click();
   const search = page.getByRole("searchbox", { name: "기능 검색" });
-  await expect(page.locator(".task-list article")).toHaveCount(16);
+  await expect(page.locator(".task-list article")).toHaveCount(28);
   await search.fill("월 급");
   await page.getByRole("link", { name: "월급이 들어왔어요" }).click();
   await expect(page).toHaveURL(/\/transactions\/salaries$/);

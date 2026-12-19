@@ -319,6 +319,14 @@ export function ExpenseReview() {
               reload((n) => n + 1);
             }}
           >
+            <div className="start-actions">
+              <button type="button" className="btn secondary" onClick={e => {
+                const form = e.currentTarget.form!;
+                const select = form.elements.namedItem("basis") as HTMLSelectElement;
+                select.value = basis === "transaction" ? "settlement" : "transaction";
+                form.requestSubmit();
+              }}>{basis === "transaction" ? "돈이 빠진 날로 다시 보기" : "카드를 쓴 날로 다시 보기"}</button>
+            </div>
             <div className="fields">
               <label>
                 시작일
@@ -335,7 +343,7 @@ export function ExpenseReview() {
                   <option value="settlement">결제일</option>
                 </select>
               </label>
-              <button className="btn">조회</button>
+              <button className="btn primary">조회</button>
             </div>
             {data && (
               <details>

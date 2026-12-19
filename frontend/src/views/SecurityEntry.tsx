@@ -88,7 +88,7 @@ export function Instrument({
       />
       <label>
         종목 코드
-        <input required maxLength={60} value={entry.symbol} onChange={(e) => update({ symbol: e.target.value })} />
+        <input placeholder="예: 005930" required maxLength={60} value={entry.symbol} onChange={(e) => update({ symbol: e.target.value })} />
       </label>
       <label>
         명세 통화

@@ -260,6 +260,8 @@ export function ScenarioDetail({ gen, refresh, showToast }: ViewProps) {
           </button>
         </p>
       )}
+      {!tab && scenario.status !== "archived" && scenario.rule_mode !== "legacy_snapshot" &&
+        <Link className="start-link" to={`/scenarios/${sid}/assumptions`}>예상 수입과 지출 추가 →</Link>}
       <div role="tablist" aria-label="시나리오 상세" className="scenario-tabs">
         {tabs.map((item, i) => (
           <button

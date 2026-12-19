@@ -52,7 +52,7 @@ function mergeSaved(rows: Account[], saved: Account[]) {
   return [...byId.values()];
 }
 
-export function Accounts({ gen, refresh, showToast }: ViewProps) {
+export function Accounts({ gen, refresh, showToast, initialType }: ViewProps & { initialType?: AccountType }) {
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [balances, setBalances] = useState<BalanceRow[] | null>(null);
   const [openingRecords, setOpeningRecords] = useState<OpeningBalanceRecord[] | null>(null);
@@ -65,7 +65,7 @@ export function Accounts({ gen, refresh, showToast }: ViewProps) {
   const [rowTasks, setRowTasks] = useState<Record<number, RowTask | undefined>>({});
 
   const [name, setName] = useState("");
-  const [type, setType] = useState<AccountType>("asset");
+  const [type, setType] = useState<AccountType>(initialType ?? "asset");
   const [parentId, setParentId] = useState<number | "">("");
   const [advancedOverdraft, setAdvancedOverdraft] = useState(false);
   const [inlineDrafts, setInlineDrafts] = useState<Record<string, InlineDraft>>({});
@@ -766,22 +766,38 @@ export function Accounts({ gen, refresh, showToast }: ViewProps) {
       </div>)}
       <fieldset className="account-mutation-fields" disabled={dragging || legacyBusy}>
 
+      <div className="start-actions">
+        {([["asset", "통장"], ["liability", "카드·대출"], ["income", "수입 항목"], ["expense", "지출 항목"]] as const)
+          .map(([kind, title]) => <button type="button" className="btn secondary" key={kind}
+            disabled={creation.pending.advanced || (!!name.trim() && type !== kind)}
+            onClick={() => {
+              if (type !== kind) {
+                setType(kind);
+                setParentId("");
+                setAdvancedOverdraft(false);
+              }
+              const input = document.getElementById("advanced-account-name");
+              const panel = input?.closest("details");
+              if (panel) panel.open = true;
+              input?.focus();
+            }}>{title} 만들기</button>)}
+      </div>
       <div className="accounts-toolbar">
         <Link className="btn secondary" to="/accounts/reconciliation">잔액 대사</Link>
         <button className="btn secondary" disabled={writes.pending} onClick={() => void seedStandard()}>표준 계정과목 추가</button>
         {pageError && <span className="row-error" role="alert">{pageError}</span>}
       </div>
 
-      <details className="advanced-accounts">
+      <details className="advanced-accounts" open={initialType ? true : undefined}>
         <summary>고급</summary>
         <fieldset className="account-mutation-fields advanced-fields" disabled={creation.pending.advanced}>
           <div className="field">
             <label htmlFor="advanced-account-name">계정 이름</label>
             <input
-              id="advanced-account-name"
+              id="advanced-account-name" autoFocus={!!initialType}
               value={name}
               onChange={(event) => setName(event.target.value)}
-              placeholder="예: Toss뱅크"
+              placeholder={{ asset: "생활비 통장", liability: "신용카드", income: "월급", expense: "식비", equity: "자본" }[type]}
               onKeyDown={(event) => event.key === "Enter" && name.trim() && void create()}
             />
           </div>

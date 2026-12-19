@@ -48,19 +48,21 @@ export function Dividends({ gen }: { gen: number }) {
     replace({ account_id, symbol, currency, id, version, day, gross, tax, fee, link: linked(row) }, row);
     document.getElementById("dividend")?.focus();
   }
+  const net = [draft.gross, draft.tax, draft.fee].every(s => /^[0-9]{1,19}$/.test(s))
+    ? BigInt(draft.gross) - BigInt(draft.tax) - BigInt(draft.fee) : null;
   return (
     <section className="fx-ledger reconciliation">
       <Link to="/fx">외화 원장으로</Link>
       <h1>배당 대조</h1>
       <p>
-        명세는 입금일 기준입니다. 실제 거래는 따로 기장하고, 같은 계정에서 명세 통화 또는 원화로 입금된 분개를
-        선택하세요. 원화로 정산한 외화 배당은 입금일 확정 환율로 대조합니다.
+        배당 내역을 적고 통장에 들어온 돈과 비교하세요. 이 화면에서 입금 거래가 새로 생기지는 않아요.
       </p>
       {report.error && (
         <p role="alert">
           {report.error} <button onClick={report.reload}>다시 조회</button>
         </p>
       )}
+      {report.data && !report.data.accounts.length && <Link className="start-link" to="/accounts">배당을 받을 계정 만들기 →</Link>}
       <form
         className="panel"
         onSubmit={(e) => {
@@ -101,6 +103,10 @@ export function Dividends({ gen }: { gen: number }) {
               />
             </label>
           ))}
+          {net !== null && <span aria-live="polite" className="input-result">
+            {net < 0n ? "세금과 비용이 세전액보다 커요" : "받을 금액 " + fmtMoney(net, draft.currency)}
+          </span>}
+          {draft.currency !== "KRW" && <p>원화로 받았다면 입금일의 확정 환율로 비교해요.</p>}
           <CashPicker entry={draft} hadLink={hadLink} day={draft.day} inflow select={(link) => update({ link })} reportKey={key} />
         </fieldset>
         {error && <p role="alert">{error}</p>}

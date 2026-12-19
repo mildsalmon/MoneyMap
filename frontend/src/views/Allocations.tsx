@@ -1,3 +1,4 @@
+import { MonthSteps } from "./MonthSteps";
 import { statisticsToday } from "./statisticsQuery";
 import { useRef, useState } from "react";
 import { Link, useBlocker, useSearchParams } from "react-router-dom";
@@ -334,6 +335,7 @@ export function Allocations({ gen }: { gen: number }) {
             }}
           />
         </label>
+        <MonthSteps month={month} disabled={!!draft} choose={value => { setParams({ month: value }); setMessage(""); }} />
         <label>
           소득 기준
           <select value={basis} disabled={saving} onChange={(e) => setBasis(e.target.value)}>
@@ -386,6 +388,8 @@ export function Allocations({ gen }: { gen: number }) {
               <dd>{won(data.unallocated)}</dd>
             </div>
           </dl>
+          <details className="calculation">
+            <summary>남은 돈과 월평균 계산 방법</summary>
           <p>
             입금월 기준 소득에서 실제와 미결 예정을 뺀 금액입니다. 소비에는 이자와 환불을 반영하고, 나머지는 선택한
             자산의 순납입과 부채 원금 상환액을 합산합니다. 실제 금액은 한 계정이면 해당 계정으로, 여러 계정이면 월 전체
@@ -395,7 +399,8 @@ export function Allocations({ gen }: { gen: number }) {
             {data.period[0]} ~ {month} · 목표를 저장한 달은 확인된 0원도 평균에 포함합니다. 목표가 없거나 확인이 필요한
             달은 제외합니다.
           </p>
-          {data.income === "0" && <p>기준 소득이 0원이어서 비율을 계산할 수 없습니다.</p>}
+          </details>
+          {data.income === "0" && <p>기준 소득이 0원이어서 비율을 계산할 수 없습니다. <Link to={"/transactions/salaries?pick=" + month}>이달 급여 등록하기</Link></p>}
           {data.payment_reviews.map((r) => (
             <div role="alert" key={r.commitment_id + "-" + r.transaction_id}>
               <p>

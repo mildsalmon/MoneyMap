@@ -88,7 +88,7 @@ export function Scenarios({
             <label htmlFor="scenario-name">이름</label>
             <input
               disabled={busy}
-              id="scenario-name"
+              id="scenario-name" placeholder="예: 이사 후 생활비"
               value={name}
               onChange={(e) => setName(e.target.value)}
               required

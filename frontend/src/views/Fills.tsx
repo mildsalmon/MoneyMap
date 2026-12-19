@@ -73,14 +73,14 @@ export function Fills({ gen }: { gen: number }) {
       </div>
       <h1>종목 체결</h1>
       <p>
-        계정·종목·통화별 이동평균입니다. 수수료는 매수 원가에 더하고 매도 대금에서 뺍니다. 체결을 기록해도 현금
-        거래는 생기지 않습니다. 원화 정산 분개를 연결해도 외화 원가와 손익은 명세 통화로 계산합니다.
+        매수·매도를 기록하면 남은 수량과 손익을 계산해요. 통장 거래는 별도로 연결하세요.
       </p>
       {report.error && (
         <p role="alert">
           {report.error} <button onClick={report.reload}>다시 조회</button>
         </p>
       )}
+      {report.data && !report.data.accounts.length && <Link className="start-link" to="/accounts">증권 계정부터 만들기 →</Link>}
       <form
         className="panel"
         onSubmit={(e) => {
@@ -164,6 +164,7 @@ export function Fills({ gen }: { gen: number }) {
               onChange={(e) => update({ fee: e.target.value })}
             />
           </label>
+          {/^[0-9]{1,19}$/.test(draft.fee) && <span className="input-result">수수료 {fmtMoney(BigInt(draft.fee), draft.currency)}</span>}
           <label>
             현금 결제일
             <input
@@ -206,6 +207,10 @@ export function Fills({ gen }: { gen: number }) {
       </form>
       <section className="panel">
         <h2>체결 직후 보유 내역</h2>
+        <details className="calculation"><summary>원가와 수수료 계산 기준</summary>
+          계정·종목·통화별 이동평균입니다. 수수료는 매수 원가에 더하고 매도 대금에서 뺍니다.
+          원화 정산 거래를 연결해도 외화 원가와 손익은 명세 통화로 계산합니다.
+        </details>
         <p>금액은 명세 통화로 표시합니다. 계산 중에는 반올림하지 않고 표시할 때만 소수 18자리로 반올림합니다.</p>
         {report.data?.rows.length === 0 && <p>등록한 체결이 없습니다.</p>}
         {report.data?.rows.map((row) => (

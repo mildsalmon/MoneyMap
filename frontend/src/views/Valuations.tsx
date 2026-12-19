@@ -1,3 +1,4 @@
+import { MonthSteps } from "./MonthSteps";
 import { statisticsToday } from "./statisticsQuery";
 import { useRef, useState } from "react";
 import { Link, useBlocker, useSearchParams } from "react-router-dom";
@@ -27,11 +28,13 @@ export function Valuations({ gen }: { gen: number }) {
     <section className="panel closing-fields">
       <label>평가월<input type="month" min="0001-01" max="9999-12" value={month}
         onChange={e => e.target.value && choose(id, e.target.value)} /></label>
+      <MonthSteps month={month} choose={value => choose(id, value)} />
       <label>투자 계정<select value={id} onChange={e => choose(e.target.value, month)}>
         <option value="">개별 자산 계정 선택</option>
         {eligible?.map(a => <option key={a.id} value={a.id}>{a.name} · #{a.id}{a.archived && " (보관)"}</option>)}
       </select></label>
     </section>
+    {eligible?.length === 0 && <Link className="start-link" to="/accounts">평가할 증권 계정 만들기 →</Link>}
     {accounts.error && <p role="alert">{accounts.error} <button className="btn" onClick={accounts.reload}>다시 조회</button></p>}
     {accounts.data && id && !selected && <p role="alert">선택할 수 없는 계정입니다.</p>}
     {selected && <MonthlyMark key={month + id} id={selected.id} month={month} gen={gen} />}

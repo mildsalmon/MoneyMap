@@ -128,6 +128,9 @@ function LoanEditor({ draft, setDraft, loan, data, saving, save }: {
           <option value="">분개 선택</option>
           {options.map(row => <option key={row.posting_id} value={postingKey(row)}>{row.date} · {row.description} · {row.account} {won(row.amount)} #{row.posting_id}</option>)}
         </select></label>
+        {!options.length && <Link className="start-link" to="/transactions/new">거래를 나눠 기록하기 →</Link>}
+        {source && !fields.amount && <button type="button" className="btn secondary"
+          onClick={() => update({ amount: source.amount.replace(/^-/, '') })}>선택 금액 채우기</button>}
         {source && <p>{source.date} · {source.description} · {source.account} {won(source.amount)}</p>}
         {fields.posting && !source && <p>분개가 바뀌었습니다. 다시 선택하세요.</p>}
         {amount('배분 금액', 'amount', true)}
@@ -227,7 +230,7 @@ export function Loans({ gen }: { gen: number }) {
   return <section className="loans">
     <Link to="/accounts/reconciliation">잔액 대사로 돌아가기</Link>
     <h1>대출 계약</h1>
-    <p>원화 부채의 원금과 명세를 비교합니다. 이자는 비용으로만 집계하며 거래를 자동으로 만들지 않습니다.</p>
+    <p>원금과 이자를 나눠 관리해요. 이미 낸 돈은 계약을 고른 뒤 ‘분개 연결’에서 거래를 선택하세요.</p>
     <div className="loan-actions">
       <label>기준일<input type="date" value={date} disabled={locked} onChange={event => choose(event.target.value, loan?.id)} /></label>
       <label>계약 선택<select disabled={locked || !data} value={loan?.id ?? ''} onChange={event => choose(date, Number(event.target.value))}>
@@ -236,6 +239,7 @@ export function Loans({ gen }: { gen: number }) {
       </select></label>
       <button className="btn primary" disabled={locked || !data} onClick={() => edit('contract')}>새 계약</button>
     </div>
+    {data && !data.accounts.length && <Link className="start-link" to="/accounts">먼저 대출을 부채로 등록하기 →</Link>}
     {error && <p role="alert">{error} <button onClick={reload}>다시 조회</button></p>}
     <div ref={editor} tabIndex={-1}>
       {message && <p role="alert">{message}</p>}

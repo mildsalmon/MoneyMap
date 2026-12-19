@@ -11,7 +11,7 @@ from .common import _account_write
 # actual transaction before joining the much smaller statement list.
 DEPOSITS = f"""
     SELECT p.id AS posting_id,t.id AS transaction_id,t.edit_version AS transaction_version,
-           t.date,t.description,a.name AS account,p.amount
+           t.date,t.description,a.id AS account_id,a.name AS account,p.amount
     FROM postings p CROSS JOIN transactions t ON t.id=p.txn_id JOIN accounts a ON a.id=p.account_id
     WHERE t.posted=1 AND t.scenario_id={ACTUAL_SCENARIO_ID} AND p.amount>0 AND typeof(p.amount)='integer'
       AND a.type='asset' AND a.is_system=0 AND p.currency='KRW' AND a.currency=p.currency
@@ -21,6 +21,22 @@ DEPOSITS = f"""
 """
 
 
+def _add_account_paths(conn, entries):
+    if not entries:
+        return
+    paths = dict(conn.execute("""
+        WITH RECURSIVE assets(id, path) AS (
+            SELECT id, name FROM accounts WHERE type='asset' AND parent_id IS NULL
+            UNION ALL
+            SELECT a.id, assets.path || ' > ' || a.name
+            FROM accounts a JOIN assets ON a.parent_id=assets.id
+        )
+        SELECT id, path FROM assets
+    """))
+    for entry in entries:
+        entry["account_path"] = paths.get(entry["account_id"], entry["account"])
+
+
 def salary_report(conn, axis, transaction_id=None):
     items = defaultdict(list)
     for item in conn.execute("SELECT * FROM salary_items ORDER BY salary_id,position"):
@@ -28,7 +44,7 @@ def salary_report(conn, axis, transaction_id=None):
     rows = []
     for record in conn.execute(f"""
         SELECT s.id,s.version,s.pay_month,s.transaction_id,s.posting_id,s.currency,
-               d.date,d.description,d.account,d.amount,d.transaction_version
+               d.date,d.description,d.account_id,d.account,d.amount,d.transaction_version
         FROM salaries s LEFT JOIN (
             {DEPOSITS} AND p.id IN (SELECT live_posting_id FROM salaries)
         ) d
@@ -47,6 +63,7 @@ def salary_report(conn, axis, transaction_id=None):
     if transaction_id:
         for deposit in conn.execute(DEPOSITS + " AND p.txn_id=? ORDER BY p.id", (transaction_id,)):
             deposits.append(dict(deposit, amount=str(deposit["amount"])))
+    _add_account_paths(conn, rows + deposits)
     return dict(rows=rows, months=monthly(rows, axis), deposits=deposits)
 
 
@@ -89,3 +106,18 @@ def save_salary(conn, command: SalaryCommand):
         version = command.version + 1
         conn.execute("INSERT INTO salary_requests VALUES(?,?,?,?)", (key, digest, salary_id, version))
         return dict(id=salary_id, version=version)
+
+
+def available_deposits(conn, month):
+    # Seek the month's transactions first, then apply the same eligibility checks as save.
+    rows = conn.execute(DEPOSITS + """
+        AND p.id IN (
+            SELECT mp.id FROM transactions mt CROSS JOIN postings mp ON mp.txn_id=mt.id
+            WHERE mt.scenario_id=? AND mt.date BETWEEN ? AND ?
+        )
+        AND NOT EXISTS (SELECT 1 FROM salaries WHERE live_posting_id=p.id)
+        ORDER BY t.date DESC,t.id DESC,p.id
+    """, (ACTUAL_SCENARIO_ID, month + "-01", month + "-31"))
+    deposits = [dict(row, amount=str(row["amount"])) for row in rows]
+    _add_account_paths(conn, deposits)
+    return deposits
