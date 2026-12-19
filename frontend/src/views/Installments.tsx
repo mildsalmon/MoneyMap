@@ -134,6 +134,7 @@ export function Installments({gen, refresh, showToast}: ViewProps) {
 
   return <section className="installment-page">
     <h1>할부 관리</h1>
+    <Link className="btn secondary" to="/rules/commitments">월별 납부 일정</Link>
     <p className="m">구매는 총액으로 기록하고, 납부는 실제 거래를 연결해 확인합니다. 예정일이 지나도 자동으로 납부 처리하지 않습니다.</p>
     {query.error && <p role="alert">{query.error} <button className="btn" onClick={query.reload}>다시 불러오기</button></p>}
     {!data && !query.error && <p role="status">할부 내역 확인 중…</p>}

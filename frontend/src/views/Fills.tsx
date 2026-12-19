@@ -39,10 +39,13 @@ const blank = (): Fill => ({
 
 export function Fills({ gen }: { gen: number }) {
   const path = "/fx/fills";
-  const { draft, update, replace, busy, error, submit, key } = useStatement(path, blank, gen);
+  const { draft, hadLink, update, replace, busy, error, submit, key } = useStatement(path, blank, gen);
   const report = useQuery(key, (signal) => req<{ accounts: Asset[]; rows: Row[] }>(path, { signal }));
   const [settlement, setSettlement] = useState("");
-  const day = settlement || draft.executed_at.slice(0, 10);
+  // A native datetime-local input reports "" while one part is being retyped.
+  const [previousDay, setPreviousDay] = useState("");
+  const tradeDay = draft.executed_at.slice(0, 10) || previousDay;
+  const day = settlement || tradeDay;
   function edit(row: Row) {
     const { account_id, symbol, currency, id, version, executed_at, quantity, sequence, side, price, fee } = row;
     replace({
@@ -58,7 +61,7 @@ export function Fills({ gen }: { gen: number }) {
       price,
       fee,
       link: linked(row),
-    });
+    }, row);
     setSettlement(row.linked_day ?? "");
     document.getElementById("fill")?.focus();
   }
@@ -101,8 +104,15 @@ export function Fills({ gen }: { gen: number }) {
               required
               value={draft.executed_at}
               onChange={(e) => {
-                setSettlement("");
-                update({ executed_at: e.target.value, link: null });
+                const executed_at = e.target.value;
+                if (!executed_at) setPreviousDay(tradeDay);
+                if (!executed_at || executed_at.slice(0, 10) === tradeDay) {
+                  // Correcting the time alone must not detach a later cash settlement.
+                  update({ executed_at });
+                } else {
+                  setSettlement("");
+                  update({ executed_at, link: null });
+                }
               }}
             />
           </label>
@@ -167,10 +177,11 @@ export function Fills({ gen }: { gen: number }) {
           </label>
           <CashPicker
             entry={draft}
+            hadLink={hadLink}
             day={day}
             inflow={draft.side === "sell"}
             select={(link) => update({ link })}
-            gen={gen}
+            reportKey={key}
           />
         </fieldset>
         {error && <p role="alert">{error}</p>}

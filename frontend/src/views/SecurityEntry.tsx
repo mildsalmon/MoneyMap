@@ -106,16 +106,18 @@ export function CashPicker({
   entry,
   day,
   inflow,
+  hadLink,
   select,
-  gen,
+  reportKey,
 }: {
   entry: Entry;
   day: string;
   inflow: boolean;
+  hadLink: boolean;
   select: (v: LinkKey | null) => void;
-  gen: number;
+  reportKey: string;
 }) {
-  const options = useQuery([entry.account_id, day, gen].join("/"), (signal) =>
+  const options = useQuery([entry.account_id, day, reportKey].join("/"), (signal) =>
     entry.account_id && day
       ? req<Cash[]>("/fx/cash-postings?account_id=" + entry.account_id + "&day=" + day, { signal })
       : Promise.resolve([]),
@@ -123,12 +125,16 @@ export function CashPicker({
   const rows = (options.data ?? []).filter(
     (p) => (p.currency === entry.currency || p.currency === "KRW") && BigInt(p.amount) > 0n === inflow,
   );
+  const outdated = !!options.data && !!entry.link && !rows.some(
+    p => p.posting_id === entry.link?.posting_id && p.transaction_version === entry.link.transaction_version,
+  );
   return (
     <>
       <label>
         {inflow ? "입금" : "출금"} 분개
         <select
-          value={entry.link?.posting_id ?? ""}
+          value={outdated ? "" : entry.link?.posting_id ?? ""}
+          required={outdated}
           onChange={(e) => {
             const p = rows.find((x) => x.posting_id === Number(e.target.value));
             select(
@@ -142,7 +148,7 @@ export function CashPicker({
             );
           }}
         >
-          <option value="">연결 안 함</option>
+          <option value="">{outdated ? "분개 다시 선택" : "연결 안 함"}</option>
           {rows.map((p) => (
             <option key={p.posting_id} value={p.posting_id}>
               #{p.transaction_id} {p.description} · {fmtMoney(BigInt(p.amount), p.currency)} (분개 {p.posting_id})
@@ -150,6 +156,12 @@ export function CashPicker({
           ))}
         </select>
       </label>
+      {hadLink && !entry.link && (
+        <label className="unlink" key={entry.id}>
+          <input type="checkbox" required />
+          기존 분개 연결 해제 (유지하려면 분개를 다시 선택하세요)
+        </label>
+      )}
       {options.error && (
         <p role="alert">
           {options.error}{" "}
@@ -158,19 +170,14 @@ export function CashPicker({
           </button>
         </p>
       )}
-      {options.data &&
-        entry.link &&
-        !rows.some(
-          (x) =>
-            x.posting_id === entry.link?.posting_id && x.transaction_version === entry.link.transaction_version,
-        ) && (
-          <p role="alert">
-            분개를 다시 확인하세요.{" "}
-            <button type="button" onClick={() => select(null)}>
-              연결 해제
-            </button>
-          </p>
-        )}
+      {outdated && (
+        <p role="alert">
+          분개를 다시 확인하세요.{" "}
+          <button type="button" onClick={() => select(null)}>
+            연결 해제
+          </button>
+        </p>
+      )}
     </>
   );
 }
@@ -181,7 +188,13 @@ export function useStatement<T extends Entry>(path: string, blank: () => T, gen:
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  function replace(next: T) {
+  const [hadLink, setHadLink] = useState(false);
+  function replace(next: T, original?: RecordFields) {
+    // Keep the original evidence flag even when the posting is stale or the report reloads.
+    setHadLink(original?.posting_id != null);
+    change(next);
+  }
+  function change(next: T) {
     setDraft(next);
     setRequest(crypto.randomUUID());
     setError("");
@@ -215,11 +228,12 @@ export function useStatement<T extends Entry>(path: string, blank: () => T, gen:
   }
   return {
     draft,
+    hadLink,
     replace,
     busy,
     error,
     submit,
     key: gen + "/" + revision,
-    update: (patch: Partial<T>) => replace({ ...draft, ...patch }),
+    update: (patch: Partial<T>) => change({ ...draft, ...patch }),
   };
 }

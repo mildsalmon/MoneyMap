@@ -62,7 +62,8 @@ export function App() {
   const onRules = useMatch("/rules/*") !== null;
   const onNetWorth = useMatch("/net-worth") !== null;
   const onClosing = useMatch("/valuations") !== null || onNetWorth;
-  const view = location.pathname.startsWith("/fx/") ? "fx" : onClosing ? "dashboard" : onRules ? "rules" : onFlow ? "flow" : onReconciliation ? "accounts" : location.pathname.startsWith("/scenarios") ? "scenarios" : onHistory || onSalaries || /^\/transactions\/\d+\/edit$/.test(location.pathname) ? "history" : (Object.keys(paths) as View[]).find(key => paths[key] === location.pathname);
+  const onStatistics = useMatch("/statistics/*") !== null;
+  const view = onStatistics ? "statistics" : location.pathname.startsWith("/fx/") ? "fx" : onClosing ? "dashboard" : onRules ? "rules" : onFlow ? "flow" : onReconciliation ? "accounts" : location.pathname.startsWith("/scenarios") ? "scenarios" : onHistory || onSalaries || /^\/transactions\/\d+\/edit$/.test(location.pathname) ? "history" : (Object.keys(paths) as View[]).find(key => paths[key] === location.pathname);
   const setView = (next: View) => navigate(paths[next]);
   const [online, setOnline] = useState(true);
   const [status, setStatus] = useState<Awaited<ReturnType<typeof api.status>> | null>(null);
@@ -81,7 +82,6 @@ export function App() {
     api.status().then(setStatus).catch(() => {});
   }, []);
 
-  const onStatistics = useMatch("/statistics/*") !== null;
   const onInput = useMatch(paths.input) !== null;
   const onScenarioList = useMatch("/scenarios") !== null;
   const scenarioOverview = useMatch("/scenarios/:id");

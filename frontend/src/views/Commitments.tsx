@@ -1,5 +1,7 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link, useSearchParams, useBlocker } from "react-router-dom";
+import { api } from "../api";
+import { accountPickerModel } from "./TransactionAccountPicker";
 import { req, ApiError } from "../api/core";
 import type { Commitment, Details, Outflow, Report, Stage } from "../api/commitments";
 import { fmtWon, queryMonth, todayIso } from "../format";
@@ -25,8 +27,13 @@ type Selection = { day: string; posting: string; stage: Stage; replace?: number 
 
 export function Commitments({ gen }: { gen: number }) {
   const today = todayIso();
-  const [params] = useSearchParams();
-  const [month, setMonth] = useState(() => queryMonth(params.get("month"), today));
+  const [params, setParams] = useSearchParams();
+  const month = queryMonth(params.get("month"), today);
+  function setMonth(value: string) {
+    const next = new URLSearchParams(params);
+    next.set("month", value);
+    setParams(next, { replace: true });
+  }
   const [asOf, setAsOf] = useState(today);
   const [roll, setRoll] = useState("none");
   const [id, setId] = useState<number>();
@@ -34,7 +41,17 @@ export function Commitments({ gen }: { gen: number }) {
   const [selections, setSelections] = useState<Record<string, Selection>>({});
   const [amounts, setAmounts] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
-  useBlocker(saving);
+  // A saved due date can move the schedule to another month on this page.
+  useBlocker(({ currentLocation, nextLocation }) => saving && currentLocation.pathname !== nextLocation.pathname);
+  const accounts = useQuery("commitment-accounts:" + gen, signal => api.accounts(signal));
+  const model = useMemo(() => accountPickerModel(accounts.data ?? []), [accounts.data]);
+  function accountName(id?: number | null) {
+    return id ? model.paths.get(id) ?? `계정 #${id}` : "미정";
+  }
+  const banks = [...model.available].filter(id => {
+    const account = model.byId.get(id);
+    return account?.type === "asset" && account.currency === "KRW";
+  });
   const [message, setMessage] = useState("");
   const retries = useRef(new Map<string, string>());
   const path = `/commitments?month=${month}&as_of=${asOf}&weekend_rollover=${roll}`;
@@ -47,7 +64,7 @@ export function Commitments({ gen }: { gen: number }) {
     due_date: month === today.slice(0, 7) ? today : month + "-01",
   };
   // Rebase only user-edited fields on the latest row, retaining the original version for comparison.
-  const draft = { ...base, ...drafts[key] };
+  const draft: Details = { ...base, ...drafts[key] };
   const edit = (change: Partial<Details>) => setDrafts({
     ...drafts, [key]: { version: draft.version, ...drafts[key], ...change },
   });
@@ -104,6 +121,7 @@ export function Commitments({ gen }: { gen: number }) {
         }
         query.reload();
         picker.reload();
+        accounts.reload();
       }
     } finally {
       setSaving(false);
@@ -152,17 +170,29 @@ export function Commitments({ gen }: { gen: number }) {
           e.preventDefault(); void save({ ...draft, id, version: row?.version ?? 0 }, "details");
         }}>
           <h2>{row ? "일정 수정" : "단발 일정 추가"}</h2>
-          {stale && <p role="alert">최신본 v{row.version} · {row.title} · {won(row.amount)} · 마감 {row.due_date} · {row.settlement_date ?? "결제일 미정"}</p>}
+          {stale && <p role="alert">최신본 v{row.version} · {row.title} · {won(row.amount)} · 마감 {row.due_date} · {row.settlement_date ?? "결제일 미정"} · 출금 계정 {accountName(row.account_id)}</p>}
           <div className="cm-fields">
             <label>제목<input required maxLength={160} value={draft.title} onChange={e => edit({ title: e.target.value })}/></label>
             <label>예정 금액<input inputMode="numeric" required pattern="[0-9]+" value={draft.amount} onChange={e => edit({ amount: e.target.value })}/></label>
             <label>마감일<input type="date" required value={draft.due_date} onChange={e => edit({ due_date: e.target.value })}/></label>
             <label>결제일 (선택)<input type="date" value={draft.settlement_date ?? ""} onChange={e => edit({ settlement_date: e.target.value || null })}/></label>
+            {(!row || row.source_kind === "manual") && <label>출금 계정 (선택)
+              <select disabled={!accounts.data} value={draft.account_id ?? ""}
+                onChange={e => edit({ account_id: Number(e.target.value) || null })}>
+                <option value="">미정</option>
+                {draft.account_id && !banks.includes(draft.account_id) &&
+                  <option disabled value={draft.account_id}>{accountName(draft.account_id)} (기존)</option>}
+                {banks.map(id => <option key={id} value={id}>{model.paths.get(id)}</option>)}
+              </select>
+            </label>}
           </div>
+          {accounts.error && <p role="alert">{accounts.error} <button type="button" onClick={accounts.reload}>계정 다시 조회</button></p>}
+          {(!row || row.source_kind === "manual") && <p>월간 현금표에서 예상 출금을 보려면 결제일과 출금 계정을 지정하세요.</p>}
           <button className="btn primary">{stale ? "최신 버전에 초안 저장" : "일정 저장"}</button>
         </form>}
         {row && <section className="panel">
           <h2>거래 연결 · {row.title}</h2>
+          <p>통장에서 바로 납부했다면 같은 출금 분개를 납부와 현금 결제에 각각 연결하세요.</p>
           {row.allocations.map(a => <p key={a.id}>
             {stages[a.stage]} · {a.allocated_date} · 거래 #{a.transaction_id} · {won(a.allocated_amount)}
             {a.needs_relink && <em> 재연결 필요</em>}
@@ -190,7 +220,7 @@ export function Commitments({ gen }: { gen: number }) {
         </section>}
         {!!data.candidates.length && <section className="panel">
           <h2>이번 달 일정 후보</h2>
-          <p>원래 마감일 기준입니다. 선택한 일정만 합계에 반영합니다. 결제일은 직접 지정하세요. 통장에서 바로 납부했다면 같은 출금 분개를 납부와 현금 결제에 각각 연결하세요.</p>
+          <p>원래 마감일 기준입니다. 선택한 일정만 합계에 반영합니다. 결제일은 직접 지정하세요.</p>
           {data.candidates.map(group => <article key={group.token}>
             {group.needs_projection_decision
               ? <p>중복 보류 · <Link to="/installments">할부 관리</Link>에서 카드 청구액에 포함할지 확인하세요.</p>

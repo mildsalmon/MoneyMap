@@ -78,7 +78,9 @@ function Sources({ review }: { review: Review }) {
 
 function Preview({ sid }: { sid: number }) {
   const [params] = useSearchParams();
-  const query = useQuery(`payoff:${sid}:${params}`, signal => loadPayoff(sid, params, signal));
+  const comparison = new URLSearchParams(params);
+  comparison.delete("month");
+  const query = useQuery(`payoff:${sid}:${comparison}`, signal => loadPayoff(sid, comparison, signal));
   if (query.error) return <p role="alert">{query.error} <button className="btn" onClick={query.reload}>다시 조회</button></p>;
   if (!query.data) return <p role="status">비교하는 중…</p>;
   return "candidates" in query.data ? <Sources review={query.data} /> : <Results data={query.data} />;

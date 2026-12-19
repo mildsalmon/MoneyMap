@@ -36,7 +36,6 @@ export function Salaries({ gen }: { gen: number }) {
   return <div className="salary">
     <Link to={"/transactions?" + search}>거래 내역으로</Link>
     <h1>월별 급여표</h1>
-    <Link className="allocation-link" to="/statistics/allocations">월 배분표</Link>
     <SalaryBoundary key={location.key}>
       <SalaryReport gen={gen} transaction={transaction} historySearch={search.toString()} />
     </SalaryBoundary>
@@ -51,11 +50,16 @@ function SalaryReport({ gen, transaction, historySearch }: { gen: number; transa
   const [attempt, setAttempt] = useState(0);
   const { data, error, reload } = useQuery(`${gen}:${attempt}:${params}`,
     signal => req<Report>("/salaries?" + params, { signal }));
-  const saved = useLocation().state?.salarySaved;
+  const savedId = useLocation().state?.salarySavedId;
+  const saved = data?.rows.find(row => row.id === savedId && !row.needs_relink);
+  const depositMonth = saved?.deposit_month;
   const editing = !!transaction && !!data?.deposits.length;
   return <>
+    {(!savedId || data) && <Link className="allocation-link"
+      to={depositMonth ? "/statistics/allocations?month=" + depositMonth : "/statistics/allocations"}>월 배분표</Link>}
+    {depositMonth && <span> · {depositMonth} 입금 기준</span>}
     {transaction && <SalaryEditor data={data} refresh={() => setAttempt(n => n + 1)}
-      done={() => navigate("/transactions/salaries?" + historySearch, { replace: true, state: { salarySaved: true } })} />}
+      done={id => navigate("/transactions/salaries?" + historySearch, { replace: true, state: { salarySavedId: id } })} />}
     {error && <p role="alert">급여표를 불러오지 못했습니다. <button className="btn secondary" onClick={reload}>다시 조회</button></p>}
     {!data && !error && <p>급여표를 불러오는 중입니다.</p>}
     {data && saved && <p role="status">급여 명세를 저장했습니다.</p>}
@@ -81,6 +85,8 @@ function SalaryReport({ gen, transaction, historySearch }: { gen: number; transa
       <ul>{r.items.map((i, n) => <li key={n}>{i.kind === "earning" ? "지급" : "공제"} · {i.name} {fmtWon(BigInt(i.amount))}</li>)}</ul>
       <p>구성 순액 {fmtWon(BigInt(r.net))} · 구성 차이 {difference(r.difference)}</p>
       <small>거래 #{r.transaction_id} · 분개 #{r.posting_id}</small>
+      {r.deposit_month && !r.needs_relink && <div><Link className="allocation-link"
+        to={"/statistics/allocations?month=" + r.deposit_month}>{r.deposit_month} 입금 배분 보기</Link></div>}
     </article>)}
   </>;
 }
@@ -98,7 +104,7 @@ type Draft = {
 
 // Keep this component mounted while a new snapshot loads. Never apply a
 // draft to another posting or relink target when the selected leg vanishes.
-function SalaryEditor({ data, refresh, done }: { data?: Report; refresh: () => void; done: () => void }) {
+function SalaryEditor({ data, refresh, done }: { data?: Report; refresh: () => void; done: (id: number) => void }) {
   const [posting, setPosting] = useState<number>();
   const [relink, setRelink] = useState<number>();
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
@@ -150,7 +156,7 @@ function SalaryEditor({ data, refresh, done }: { data?: Report; refresh: () => v
       });
       if (!Number.isSafeInteger(receipt.id) || receipt.id <= 0 || (body.id && receipt.id !== body.id)
         || receipt.version !== body.version + 1) throw new Error("급여 저장 응답을 확인할 수 없습니다");
-      if (alive.current) done();
+      if (alive.current) done(receipt.id);
     } catch (err) {
       if (!alive.current) return;
       setBusy(false);
