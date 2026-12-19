@@ -11,6 +11,7 @@ import { TxnEdit } from "./views/TxnEdit";
 import { History, useHistoryDeletion } from "./views/History";
 import { Salaries } from "./views/Salaries";
 import { Reconciliation } from "./views/Reconciliation";
+import { Loans } from "./views/Loans";
 import { Accounts } from "./views/Accounts";
 import { FxLedger } from "./views/FxLedger";
 import { Installments } from "./views/Installments";
@@ -176,7 +177,8 @@ export function App() {
           <Route path="/transactions/:id/edit" element={<TxnEdit {...viewProps} />} />
           <Route path="/transactions" element={<History {...viewProps} deletion={historyDeletion} />} />
           <Route path="/accounts/reconciliation/history" element={<History {...viewProps} deletion={historyDeletion} readOnly />} />
-          <Route path="/accounts/reconciliation" element={<Reconciliation refresh={refresh} />} />
+          <Route path="/accounts/reconciliation" element={<Reconciliation refresh={refresh} gen={gen} />} />
+          <Route path="/accounts/reconciliation/loans" element={<Loans gen={gen} />} />
           <Route path="/accounts" element={<Accounts {...viewProps} />} />
           <Route path="/fx" element={<FxLedger refresh={refresh} />} />
           <Route path="/installments" element={<Installments {...viewProps} />} />

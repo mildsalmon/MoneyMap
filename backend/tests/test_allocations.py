@@ -49,7 +49,9 @@ def test_allocation_target_migration_failure_restores_verified_v18(
         backup.backup(restored)
         assert restored.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert restored.execute("PRAGMA user_version").fetchone()[0] == 18
-        init_db(restored)
+        with monkeypatch.context() as patch:
+            patch.setattr(database, "MIGRATIONS", original[:19])
+            init_db(restored)
         assert restored.execute("PRAGMA user_version").fetchone()[0] == 19
         assert restored.execute(
             "SELECT name FROM accounts WHERE name='복구통장'"

@@ -7,6 +7,7 @@ import { accountPickerModel } from "./TransactionAccountPicker";
 import { historySearch } from "./historyQueryState";
 import { useQuery } from "./scenarios/useQuery";
 import "./reconciliation.css";
+import { AccountDebt, useLoans } from "./Loans";
 
 const digits = { KRW: 0, USD: 2, EUR: 2, JPY: 0, BHD: 3 };
 type Currency = keyof typeof digits;
@@ -30,7 +31,7 @@ function parseMinor(value: string, currency: Currency): string | null {
   return BigInt(match[1] + match[2] + fraction).toString();
 }
 
-export function Reconciliation({ refresh }: { refresh: () => void }) {
+export function Reconciliation({ refresh, gen }: { refresh: () => void; gen: number }) {
   const [pending, setPending] = useState<Pending | undefined>(recover);
   const restored = pending?.command.statement;
   const [accountId, setAccountId] = useState(String(restored?.account_id ?? ""));
@@ -116,9 +117,20 @@ export function Reconciliation({ refresh }: { refresh: () => void }) {
   const delta = BigInt(preview?.result.difference_minor ?? 0);
   const debit = BigInt(preview?.result.posting_minor ?? 0) > 0n;
   const liability = model.byId.get(Number(accountId))?.type === "liability";
+  const loans = useLoans(date, gen, false);
+  const debt = loans.data?.accounts.find(account => account.id === Number(accountId));
   return <section className="reconciliation">
     <Link to="/accounts">계정 · 개시잔액</Link>
     <h1>잔액 대사</h1>
+    <Link to={`/accounts/reconciliation/loans?date=${date}&account=${accountId}`}>대출 계약</Link>
+    {loans.data?.accounts.filter(account => account.grouped).map(account => <div key={account.id} className="loan-transfer">
+      <AccountDebt account={account} />
+      {loans.data?.loans.filter(loan => loan.account_id === account.id).map(loan =>
+        <Link key={loan.id} to={`/accounts/reconciliation/loans?date=${date}&id=${loan.id}`}>{loan.name} #{loan.id} 계약 이전</Link>)}
+    </div>)}
+    {liability && currency === 'KRW' && debt && !debt.grouped && loans.data?.loans.some(loan => loan.account_id === debt.id) &&
+      <AccountDebt account={debt} />}
+    {liability && loans.error && <p>계약 요약을 불러오지 못했습니다. <button onClick={loans.reload}>다시 조회</button></p>}
     {accounts.data?.[0]?.history_known === false && <p>이력 미상 · 마감일이 이력 수집 전이라 현재 기장 가능한 계정을 표시합니다.</p>}
     {accounts.error && <p role="alert">{accounts.error} <button onClick={accounts.reload}>다시 불러오기</button></p>}
     {accounts.data && !assetOrDebt.length && <p>계정 화면에서 대사할 자산 또는 부채 계정을 추가하세요.</p>}
