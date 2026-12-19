@@ -143,11 +143,13 @@ export function Installments({gen, refresh, showToast}: ViewProps) {
     {data && <>
       <div className="installment-summary"><span>남은 원금 <strong>{fmtWon(plans.reduce((sum, p) => sum + p.remaining_principal, 0))}</strong></span><span>이번 달 미확인 납부 예정 <strong>{fmtWon(monthly)}</strong></span></div>
       <p className="m">납부 예정액에는 명세서에서 확인한 이자와 수수료가 포함됩니다.</p>
+      {dated.data && !purchaseAccounts.some(a => onPurchaseDay.has(a.id) && a.type === "liability") &&
+        <Link className="start-link" to="/accounts">할부에 쓸 카드 만들기 →</Link>}
       <details className="panel">
         <summary>새 할부 구매</summary>
         <form onSubmit={e => {e.preventDefault(); void previewPurchase();}}>
           <fieldset disabled={locked} className="installment-form">
-            <label>구매 내역<input required maxLength={2000} value={draft.description} onChange={e => field("description", e.target.value)} /></label>
+            <label>구매 내역<input placeholder="예: 노트북" required maxLength={2000} value={draft.description} onChange={e => field("description", e.target.value)} /></label>
             <label>구매일<input type="date" required max={todayIso()} value={draft.date} onChange={e => field("date", e.target.value)} /></label>
             {dated.error && <p role="alert">{dated.error} <button type="button" onClick={dated.reload}>계정 다시 조회</button></p>}
             {purchaseAccounts[0]?.history_known === false && <p>이력 미상 · 구매일이 수집 시작 전이라 현재 기장 가능한 계정을 표시합니다.</p>}

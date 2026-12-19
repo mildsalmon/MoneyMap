@@ -1,3 +1,4 @@
+import { QuickEntry } from "./views/QuickEntry";
 import { CalendarPage } from "./views/CalendarPage";
 import { Tasks, TaskGuide } from "./views/Tasks";
 import { Link, Routes, Route, useNavigate, useLocation, useMatch } from "react-router-dom";
@@ -66,7 +67,8 @@ export function App() {
   const onNetWorth = useMatch("/net-worth") !== null;
   const onClosing = useMatch("/valuations") !== null || onNetWorth;
   const onStatistics = useMatch("/statistics/*") !== null;
-  const view = onStatistics ? "statistics" : location.pathname.startsWith("/fx/") ? "fx" : onClosing ? "dashboard" : onRules ? "rules" : onFlow ? "flow" : onReconciliation ? "accounts" : location.pathname.startsWith("/scenarios") ? "scenarios" : onHistory || onSalaries || /^\/transactions\/\d+\/edit$/.test(location.pathname) ? "history" : (Object.keys(paths) as View[]).find(key => paths[key] === location.pathname);
+  const quick = useMatch("/quick");
+  const view = quick ? "input" : onStatistics ? "statistics" : location.pathname.startsWith("/fx/") ? "fx" : onClosing ? "dashboard" : onRules ? "rules" : onFlow ? "flow" : onReconciliation ? "accounts" : location.pathname.startsWith("/scenarios") ? "scenarios" : onHistory || onSalaries || /^\/transactions\/\d+\/edit$/.test(location.pathname) ? "history" : (Object.keys(paths) as View[]).find(key => paths[key] === location.pathname);
   const setView = (next: View) => navigate(paths[next]);
   const activeMenu = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -97,7 +99,7 @@ export function App() {
   const cashMonth = useMatch("/scenarios/:id/cash-month");
   const onScenarioReport = onScenarioList || !!cashMonth || (!!scenarioOverview && scenarioOverview.params.id !== "archived");
   const onTasks = useMatch("/tasks") !== null;
-  const readOnlyEntry = onTasks || onInput || view === "dashboard" || onRules || onHistory || onSalaries
+  const readOnlyEntry = onTasks || !!quick || onInput || view === "dashboard" || onRules || onHistory || onSalaries
     || onFlow || onStatistics || onReconciliation || view === "fx" || onScenarioReport;
   const didMaterialize = useRef(false);
   useEffect(() => {
@@ -147,7 +149,7 @@ export function App() {
             </button>
           ))}
         </nav>
-        <Link className="record-entry" to="/transactions/new"><Plus size={17} aria-hidden="true" />거래 기록</Link>
+        <Link className="record-entry" to="/quick"><Plus size={17} aria-hidden="true" />거래 기록</Link>
         <details className="book-status">
           <summary>{status && !status.trial_balance_ok ? "검산 불일치" : "장부 상태"}</summary>
           <div className="health">
@@ -200,6 +202,7 @@ export function App() {
 
         <TaskGuide />
         <Routes>
+          <Route path="/quick" element={<QuickEntry key={new URLSearchParams(location.search).get("type")} {...viewProps} />} />
           <Route path="/tasks" element={<Tasks />} />
           <Route path="/valuations" element={<Valuations gen={gen} />} />
           <Route path="/net-worth" element={<NetWorth gen={gen} />} />

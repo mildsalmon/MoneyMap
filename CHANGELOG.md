@@ -4,8 +4,12 @@ All notable changes to MoneyMap are documented in this file.
 
 ## Unreleased
 
+- Use **거래 기록** for KRW expenses, income, transfers and principal payments. You can create a missing account without abandoning the entry. The **거래 입력** menu retains splits, tags and other detailed options.
+- Choose **월급 등록** on the salary screen to select an unlinked deposit by month, account or amount. Fill the net amount, reuse a previous statement or enter individual earnings and deductions. Review the difference before saving and edit an existing statement directly.
+- Move between adjacent months, check dividend amounts before saving, compare balances with last year and convert monthly savings into annual contributions for both compound scenarios. No schema migration is required.
+
 - Start with net worth, a three-month outlook, and the upcoming balance changes for one KRW account. Set a minimum balance on the home screen or try an extra expense without creating a transaction.
-- Search **전체 기능** for 16 everyday tasks, save browser favorites, and follow worked examples and next steps. The [Korean quick guide](docs/first-steps.md) includes local shortcuts.
+- Search **전체 기능** for 28 destinations grouped into six categories, save browser favorites, and follow worked examples and next steps. The [Korean quick guide](docs/first-steps.md) includes local shortcuts.
 - Open **지출 달력** directly and keep the selected month when moving to settlement review. The transaction list accepts an optional `month=YYYY-MM` filter so the calendar only loads that month.
 
 - Open **월 배분표** from **월별 급여표** for the month the pay reached your account, even when you earned it in a different month.

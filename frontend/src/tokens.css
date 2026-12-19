@@ -571,3 +571,38 @@ textarea:focus-visible,
 }
 
 .scenario-create select { max-width: min(20rem, 100%); }
+
+/* Related actions near the input, with room for touch and keyboard focus. */
+.start-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-block: 12px; }
+.start-actions .btn, .start-link { min-height: 44px; border-radius: 12px; }
+.start-actions .btn.secondary { background: var(--surface); border-color: var(--line-strong); }
+.start-link { display: inline-flex; align-items: center; padding: 8px 14px; margin-block: 8px; color: var(--accent); background: var(--accent-soft); font-weight: 650; text-decoration: none; }
+.main :where(a) { color: var(--accent); text-underline-offset: 3px; }
+.main :where(a:hover) { text-decoration-thickness: 2px; }
+.main :where(input, select, button, summary) { scroll-margin-block: 40px; }
+.main :where(.panel) { overflow-wrap: anywhere; }
+.main :where(h1) { letter-spacing: -.02em; }
+.main :where(.btn:not(.sm), .panel input:not([type=checkbox],[type=radio]), .panel select) { min-height: 44px; }
+.month-steps { display: inline-flex; align-items: center; flex: none; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+.main .month-steps button { display: grid; place-items: center; background: transparent; font-size: 14px; color: var(--accent); border: 0; border-radius: 12px; min-height: 44px; min-width: 44px; padding: 0 8px; }
+.main .month-steps button:disabled { color: var(--muted); cursor: default; }
+.main .month-steps button:enabled:hover { background: var(--accent-soft); }
+.main .input-result { width: fit-content; padding: 10px 14px; margin-block: 12px; background: var(--accent-soft); color: var(--accent); border-radius: 12px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.calculation { margin-block: 10px; color: var(--muted); line-height: 1.7; }
+.calculation summary { cursor: pointer; font-weight: 600; padding-block: 12px; color: var(--accent); }
+.main .month-steps { align-self: end; }
+.main .month-steps button { margin: 0; }
+.main :is(.loans, .closing, .reconciliation, .auxiliary, .compound, .installment-page) > p { margin-block: 8px 14px; line-height: 1.65; word-break: keep-all; }
+.auxiliary .panel label + h2 { margin-top: 18px; }
+.main :is(.closing, .reconciliation, .installment-page, .loans, .auxiliary, .cash-month, .salary) > a:not(.btn) { display: inline-flex; min-height: 44px; align-items: center; text-decoration: none; font-weight: 600; }
+.main :is(.auxiliary, .closing, .loans, .salary, .reconciliation, .installment-page, .cash-month) a:hover { text-decoration: underline; }
+.main:has(> .commitments) > :is(.task-guide, .commitments) { max-width: 960px; margin-inline: auto; }
+.main:has(> .auxiliary) > :is(.task-guide, .auxiliary) { max-width: 1100px; margin-inline: auto; }
+.main .panel :is(label, legend) { line-height: 1.5; }
+@media (max-width: 600px) {
+  .main .auxiliary .fields > label { flex: 1 1 148px; }
+  .main .auxiliary .fields :is(input:not([type=checkbox]), select) { width: 100%; }
+  .main .cm-fields:has(> .month-steps) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .main .month-steps button { padding-inline: 4px; }
+  .main .cm-fields .month-steps { max-width: 100%; }
+}

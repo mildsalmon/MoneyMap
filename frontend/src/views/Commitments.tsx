@@ -1,3 +1,4 @@
+import { MonthSteps } from "./MonthSteps";
 import { statisticsToday } from "./statisticsQuery";
 import { useMemo, useRef, useState } from "react";
 import { Link, useSearchParams, useBlocker } from "react-router-dom";
@@ -37,6 +38,12 @@ export function Commitments({ gen }: { gen: number }) {
   }
   const [asOf, setAsOf] = useState(today);
   const [roll, setRoll] = useState("none");
+  const titleInput = useRef<HTMLInputElement>(null);
+  function startSchedule() {
+    setId(undefined);
+    setMessage("");
+    requestAnimationFrame(() => titleInput.current?.focus());
+  }
   const [id, setId] = useState<number>();
   const [drafts, setDrafts] = useState<Record<string, Partial<Details>>>({});
   const [selections, setSelections] = useState<Record<string, Selection>>({});
@@ -131,19 +138,23 @@ export function Commitments({ gen }: { gen: number }) {
 
   return <section className="commitments">
     <Link className="btn secondary" to="/rules" aria-disabled={saving}>반복 규칙으로</Link>
-    <h1>월별 납부 일정</h1>
+    <div className="cm-heading">
+      <h1>월별 납부 일정</h1>
+      <button disabled={!data || saving} className="btn primary" onClick={startSchedule}>납부 일정 작성</button>
+    </div>
     {message && <p className="cm-feedback" role="status">{message}</p>}
     <fieldset disabled={saving}>
       <div className="cm-fields">
         <label>조회 월<input type="month" value={month} onChange={e => {
           if (e.target.value) { setMonth(e.target.value); setId(undefined); setMessage(""); }
         }}/></label>
+        <MonthSteps month={month} choose={value => { setMonth(value); setId(undefined); setMessage(""); }} />
         <label>연체 기준일<input type="date" value={asOf} onChange={e => e.target.value && setAsOf(e.target.value)}/></label>
         <label>주말 이월<select value={roll} onChange={e => setRoll(e.target.value)}>
           <option value="none">원래 날짜</option><option value="next_business_day">다음 월요일로 표시</option>
         </select></label>
       </div>
-      <p>주말만 이월합니다. 공휴일은 반영하지 않으며 저장한 날짜는 그대로 유지합니다.</p>
+      {roll !== "none" && <p>주말만 이월합니다. 공휴일은 반영하지 않으며 저장한 날짜는 그대로 유지합니다.</p>}
       {query.error && <p role="alert">{query.error} <button onClick={query.reload}>다시 조회</button></p>}
       {data && <>
         <div className="cm-fields">
@@ -165,7 +176,7 @@ export function Commitments({ gen }: { gen: number }) {
             <p>{r.settlement_date && "결제일 "}{showDay(r.settlement_date, r.display_settlement)} · 미결제 {won(r.unsettled_remaining)}</p>
             {r.allocations.some(a => a.needs_relink) && <em>재연결 필요</em>}
           </article>)}
-          <button className="btn secondary" onClick={() => setId(undefined)}>새 일정</button>
+          <button className="btn secondary" onClick={startSchedule}>새 일정</button>
         </section>
         {(!id || row) && <form className="panel" onSubmit={e => {
           e.preventDefault(); void save({ ...draft, id, version: row?.version ?? 0 }, "details");
@@ -173,7 +184,7 @@ export function Commitments({ gen }: { gen: number }) {
           <h2>{row ? "일정 수정" : "단발 일정 추가"}</h2>
           {stale && <p role="alert">최신본 v{row.version} · {row.title} · {won(row.amount)} · 마감 {row.due_date} · {row.settlement_date ?? "결제일 미정"} · 출금 계정 {accountName(row.account_id)}</p>}
           <div className="cm-fields">
-            <label>제목<input required maxLength={160} value={draft.title} onChange={e => edit({ title: e.target.value })}/></label>
+            <label>제목<input ref={titleInput} placeholder="예: 휴대폰 요금" required maxLength={160} value={draft.title} onChange={e => edit({ title: e.target.value })}/></label>
             <label>예정 금액<input inputMode="numeric" required pattern="[0-9]+" value={draft.amount} onChange={e => edit({ amount: e.target.value })}/></label>
             <label>마감일<input type="date" required value={draft.due_date} onChange={e => edit({ due_date: e.target.value })}/></label>
             <label>결제일 (선택)<input type="date" value={draft.settlement_date ?? ""} onChange={e => edit({ settlement_date: e.target.value || null })}/></label>
@@ -187,6 +198,8 @@ export function Commitments({ gen }: { gen: number }) {
               </select>
             </label>}
           </div>
+          {!draft.settlement_date && draft.due_date && <button type="button" className="btn secondary"
+            onClick={() => edit({ settlement_date: draft.due_date })}>마감일과 같은 날 결제</button>}
           {accounts.error && <p role="alert">{accounts.error} <button type="button" onClick={accounts.reload}>계정 다시 조회</button></p>}
           {(!row || row.source_kind === "manual") && <p>월간 현금표에서 예상 출금을 보려면 결제일과 출금 계정을 지정하세요.</p>}
           <button className="btn primary">{stale ? "최신 버전에 초안 저장" : "일정 저장"}</button>

@@ -20,3 +20,9 @@
 }
 .commitments .cm-feedback { position: sticky; top: 0; z-index: 1; background: var(--accent-soft); color: var(--ink); padding: 12px 16px; border-radius: 8px; }
 .commitments [data-cash] { display: flex; justify-content: space-between; gap: 12px; }
+.cm-heading { display:flex; gap:10px; flex-wrap:wrap; align-items:center; justify-content:space-between; margin-bottom:18px; }
+.cm-heading h1 { margin:0; }
+.commitments :is(select, input), .reconciliation .reconcile-fields :is(select, input:not([type=checkbox],[type=radio])) {
+  min-width:0; max-width:100%; border:1px solid var(--line-strong); background:var(--surface); color:var(--ink); border-radius:10px; padding:9px;
+}
+.commitments .month-steps { align-self:end; justify-self:start; }

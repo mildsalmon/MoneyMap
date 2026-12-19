@@ -22,11 +22,12 @@ function createKey(body: CreateTransactionBody) {
   ]);
 }
 
-function createTransaction(body: CreateTransactionBody) {
+function createTransaction(body: CreateTransactionBody, signal?: AbortSignal) {
   const key = createKey(body);
   const existing = pendingCreates.get(key);
   if (existing) return existing;
   const pending = req<Txn>("/transactions", {
+    signal,
     method: "POST",
     body: JSON.stringify(body),
   }).finally(() => {

@@ -1,3 +1,4 @@
+import { MonthSteps } from "./MonthSteps";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { req } from "../api/core";
@@ -47,12 +48,14 @@ export function PositionsMonth({ gen }: { gen: number }) {
           {assets.error} <button onClick={assets.reload}>다시 조회</button>
         </p>
       )}
+      {assets.data?.length === 0 && <Link className="start-link" to="/accounts">보유 종목을 관리할 계정 만들기 →</Link>}
       <div className="panel reconcile-fields">
         <AssetPicker assets={assets.data ?? []} value={account} onSelect={setAccount} />
         <label>
           평가 월
           <input type="month" value={month} required max="9999-12" onChange={(e) => setMonth(e.target.value)} />
         </label>
+        <MonthSteps month={month} choose={setMonth} />
       </div>
       {account > 0 && month && <Compare key={[account, month, gen].join("/")} account={account} month={month} />}
     </section>
@@ -75,7 +78,7 @@ function Compare({ account, month }: { account: number; month: string }) {
     ) : (
       <p role="status">보유 내역 조회 중…</p>
     );
-  if (!current.rows.length) return <p>월말에 보유한 종목이 없습니다.</p>;
+  if (!current.rows.length) return <p>월말에 보유한 종목이 없습니다. <Link to="/fx/fills">매수 내역 추가</Link></p>;
   const key = (r: Position) => JSON.stringify([r.symbol, r.currency]);
   const mark = (r: Position) => edits[key(r)] ?? { day: current.day, previous: false, price: "" };
   function update(row: Position, patch: Partial<Mark>) {

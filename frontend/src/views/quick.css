@@ -1,0 +1,19 @@
+.quick.panel { max-width: 690px; padding: clamp(16px, 4vw, 36px); margin: 0 auto; overflow-wrap: anywhere; }
+.quick a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; font-weight: 650; text-decoration: none; color: var(--accent); }
+.quick-title, .quick-preview { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
+.quick-title h1 { margin: 0; }
+.quick fieldset, .quick-receipt { border: none; min-width: 0; display: grid; gap: 18px; margin-top: 20px; }
+.quick-tabs { display: grid; grid-template-columns: repeat(4,1fr); padding: 4px; background: var(--bg); border-radius: 16px; }
+.quick-tabs button { border: 0; background: transparent; color: var(--muted); font-weight: 650; border-radius: 12px; min-height: 44px; }
+.quick-tabs [aria-pressed=true] { background: white; box-shadow: 0 2px 8px #16396618; color: var(--accent); }
+.quick label { display: grid; gap: 7px; color: var(--muted); font-weight: 600; min-width: 0; }
+.quick :is(input,select) { width: 100%; min-width: 0; color: var(--ink); background: white; border: 1px solid var(--line-strong); padding: 11px; border-radius: 12px; font: inherit; font-size: 16px; min-height: 48px; }
+.quick input[inputmode=numeric] { font-size: clamp(22px,4vw,34px); font-weight: 700; }
+.quick-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(210px,100%),1fr)); gap: 16px; }
+.quick-preview { background: var(--accent-soft); padding: 16px; border-radius: 14px; justify-content: start; }
+.quick-preview strong { margin-left: auto; }
+.quick .btn { min-height: 50px; border-radius: 14px; font-size: 16px; }
+.quick .primary { color: white; }
+.quick [role=alert] { color: var(--danger); }
+.quick-receipt { text-align: center; }
+.quick-receipt svg { color: var(--success); margin: auto; }

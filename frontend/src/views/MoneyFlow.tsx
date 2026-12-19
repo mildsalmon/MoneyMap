@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useState } from "react";
 import { api } from "../api";
 import { fmtAbbrev, fmtDelta, fmtWon } from "../format";
@@ -149,6 +150,7 @@ export function MoneyFlow({ gen }: { gen: number }) {
         <button onClick={query.reload}>새로고침</button>
       </div>
     </header>
+    {month && <Link className="start-link" to={"/money-flow/calendar?month=" + period}>이 달의 전체 지출 달력 →</Link>}
     <section className="mf-cards" aria-label="기간 합계" aria-live="polite">
       <div>{salaryOnly ? "급여" : "수입"}<strong>{data.recorded ? fmtWon(data.earned) : "—"}</strong></div>
       <div>{excludeTax ? "세금 제외 지출" : "순지출"}<strong>{data.recorded ? fmtWon(data.spent) : "—"}</strong></div>

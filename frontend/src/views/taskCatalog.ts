@@ -7,10 +7,81 @@ export type Task = {
 };
 
 export const tasks = {
+  quick: {
+    screen: "간편 기록", title: "지출·수입·이체를 바로 기록해요", label: "간편 기록", to: "/quick", icon: NotebookPen,
+    keywords: "송금 입금 출금 상환 점심 가계부 결제",
+    example: "점심값은 지출을 고르고 결제 수단과 지출 항목을 선택하세요.",
+    next: "저장한 거래는 날짜별로 다시 열어 수정할 수 있어요.", action: "기록 찾아보기", href: "/transactions",
+  },
+  history: {
+    screen: "거래 내역", title: "기록한 거래를 찾거나 고쳐요", label: "내역 찾기", to: "/transactions", icon: ListChecks,
+    keywords: "삭제 수정 태그 검색 메모",
+    example: "지난달 카드 내역은 기간과 계정을 고르고 조회하세요.",
+    next: "원하는 거래 오른쪽에서 수정할 수 있어요.", action: "새 내역 쓰기", href: "/quick",
+  },
+  accounts: {
+    screen: "계정·개시잔액", title: "통장이나 카드를 추가해요", label: "통장 관리", to: "/accounts", icon: Landmark,
+    keywords: "은행 계좌 증권 부채 비용 수익 잔고 분류 초기 설정",
+    example: "입출금 통장은 자산, 신용카드나 대출은 부채로 만들어요.",
+    next: "장부를 시작한 날의 잔액을 기록하세요.", action: "실제 잔액과 맞추기", href: "/accounts/reconciliation",
+  },
+  reconcile: {
+    screen: "잔액 대사", title: "통장과 장부가 안 맞아요", label: "잔액 확인", to: "/accounts/reconciliation", icon: Scale,
+    keywords: "오차 잔고 오류 차이 조정",
+    example: "잔액이 다른 통장과 기준일을 고르고 은행 앱에 보이는 금액을 적으세요.",
+    next: "비교만 하면 장부는 그대로예요. 빠진 거래가 있는지 확인하세요.", action: "누락된 거래 찾기", href: "/transactions",
+  },
+  repeat: {
+    screen: "반복 규칙", title: "매달 같은 날 자동으로 기록해요", label: "자동 기록", to: "/rules", icon: CalendarDays,
+    keywords: "정기 월세 구독 자동이체 고정비",
+    example: "매달 25일 월세라면 출금 통장에서 월세 비용으로 가도록 정하세요.",
+    next: "예정일만 관리하려면 납부 일정을 이용하세요.", action: "납부일만 관리하기", href: "/rules/commitments",
+  },
+  installment: {
+    screen: "할부 관리", title: "할부로 물건을 샀어요", label: "할부 관리", to: "/installments", icon: CreditCard,
+    keywords: "카드 무이자 할부금 납부",
+    example: "30만 원을 3개월 무이자로 샀다면 총액과 개월 수를 넣고 회차별 금액을 확인하세요.",
+    next: "실제로 낸 카드 대금은 거래를 연결하세요.", action: "결제 예정액 보기", href: "/rules/commitments",
+  },
+  stats: {
+    screen: "통계", title: "지난달보다 얼마나 더 썼나요?", label: "기간 비교", to: "/statistics", icon: ChartPie,
+    keywords: "지출 분석 수입 추이 생활 분류 비교",
+    example: "이번 달을 선택하면 지난달과 같은 기간을 비교할 수 있어요.",
+    next: "날짜별로 확인하려면 달력을 여세요.", action: "날짜별 지출 보기", href: "/money-flow/calendar",
+  },
+  flow: {
+    screen: "자금 흐름", title: "돈이 어디로 나갔나요?", label: "돈의 흐름", to: "/money-flow", icon: ChartNoAxesCombined,
+    keywords: "가계부 수지 지출 수입 월별 연도별 차트",
+    example: "연도와 월을 고르면 그 기간에 쓴 금액과 남은 금액이 나와요.",
+    next: "한 달을 선택하면 달력에서 날짜별 지출도 볼 수 있어요.", action: "기간별로 비교하기", href: "/statistics",
+  },
+  fx: {
+    screen: "외화 원장", title: "환전한 돈과 환율을 기록해요", label: "환전 기록", to: "/fx", icon: Coins,
+    keywords: "달러 엔화 외환 환차손익",
+    example: "달러를 샀다면 거래 통화와 수량, 실제로 출금된 원화 금액을 입력하세요.",
+    next: "평가일의 환율로 보유 외화 가치를 확인하세요.", action: "투자 내역 입력", href: "/fx/fills",
+  },
+  scenario: {
+    screen: "시나리오", title: "계획을 바꾸면 얼마나 남을까요?", label: "가상 계획", to: "/scenarios", icon: TrendingUp,
+    keywords: "가정 미래 계획 시뮬레이션 가상 장부",
+    example: "‘이사 후 생활비’처럼 이름을 붙이고 기준일을 골라 만드세요.",
+    next: "가정 탭에 달라질 내용을 추가하세요. 실제 장부는 그대로예요.", action: "보관한 계획 찾기", href: "/scenarios/archived",
+  },
+  archived: {
+    screen: "시나리오 보관함", title: "보관해 둔 계획을 다시 봐요", label: "지난 계획", to: "/scenarios/archived", icon: House,
+    example: "종료한 계획은 보관함에서 찾을 수 있어요.", next: "계획 이름을 선택해 결과를 확인하세요.",
+    action: "새 계획 세우기", href: "/scenarios",
+  },
+  home: {
+    screen: "대시보드", title: "내 순자산과 앞으로의 잔액을 봐요", label: "홈", to: "/", icon: House,
+    keywords: "잔액 전망 최소 잔액 추가 지출 미리 보기",
+    example: "이번 달에 더 쓰려는 금액을 넣어 보세요.", next: "월말 예상 잔액을 확인하세요.",
+    action: "월별로 비교하기", href: "/net-worth",
+  },
   salary: {
     screen: "월별 급여표", title: "월급이 들어왔어요", label: "월급 확인", to: "/transactions/salaries", icon: Banknote,
-    example: "2월 월급을 3월에 받았다면 귀속월은 2월이에요. 거래 내역에서 입금 건의 ‘급여 연결’을 열어 명세를 입력하세요.",
-    next: "실수령액이 맞으면 입금월인 3월의 배분을 확인하세요.", action: "입금 내역 찾기", href: "/transactions",
+    example: "월급 등록에서 입금을 고르세요. 2월에 일하고 3월에 받았다면 귀속월은 2월이에요.",
+    next: "실수령액이 맞으면 입금월인 3월의 배분을 확인하세요.", action: "아직 장부에 없다면 입금 입력", href: "/quick?type=salary",
   },
   bills: {
     screen: "월별 납부 일정", keywords: "할부 미납 월세 구독", title: "카드값과 고정비가 언제 나가나요?", label: "카드 결제", to: "/rules/commitments", icon: CreditCard,
@@ -60,7 +131,7 @@ export const tasks = {
   entry: {
     screen: "거래 입력", title: "자주 쓰는 거래를 빠르게 기록해요", label: "입력 추천", to: "/transactions/new", icon: NotebookPen,
     example: "점심값처럼 전에 기록한 내용을 적고 추천이 뜨면 결제수단과 생활 분류를 각각 고르세요.",
-    next: "처음 쓰는 내역은 직접 입력하세요. 금액과 통장을 확인하고 저장하세요.", action: "저장한 거래 보기", href: "/transactions",
+    next: "처음 쓰는 내역은 직접 입력하세요. 금액과 통장을 확인하고 저장하세요.", action: "간편 기록으로 전환", href: "/quick",
   },
   spending: {
     screen: "지출 검토", title: "카드를 쓴 날과 돈이 나간 날을 비교해요", label: "지출 검토", to: "/statistics/expense-review", icon: ReceiptText,
@@ -90,3 +161,13 @@ export const tasks = {
 } satisfies Record<string, Task>;
 export type TaskId = keyof typeof tasks;
 export const taskIds = Object.keys(tasks) as TaskId[];
+
+
+export const groups = {
+  "기록과 조회": ["quick", "history", "entry", "salary", "calendar"],
+  "생활비와 결제": ["budget", "bills", "repeat", "installment", "spending", "loan"],
+  "자산과 통계": ["home", "flow", "stats", "cash", "worth"],
+  "투자와 환전": ["trade", "dividend", "holdings", "returns", "fx"],
+  "미래 계획": ["project", "compound", "payoff", "scenario", "archived"],
+  "장부 관리": ["accounts", "reconcile"],
+} satisfies Record<string, TaskId[]>;

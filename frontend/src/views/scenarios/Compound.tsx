@@ -88,6 +88,9 @@ function Results({ body }: { body: string }) {
 
 export function Compound() {
   const [plans, setPlans] = useState({ a: example, b: { ...example, timing: "end" } });
+  const [monthly, setMonthly] = useState("");
+  const [open, setOpen] = useState(false);
+  const annual = /^[1-9][0-9]{0,18}$/.test(monthly) ? BigInt(monthly) * 12n : null;
   const [years, setYears] = useState("2");
   const [body, setBody] = useState("");
   const [error, setError] = useState("");
@@ -95,6 +98,18 @@ export function Compound() {
   return <section className="compound">
     <div className="scenario-heading"><h1>장기 복리 비교</h1><Link to="/scenarios">시나리오 목록</Link></div>
     <p>예시 금액과 수익률을 바꿔 두 가정을 비교하세요. 거래와 시나리오에는 저장되지 않습니다.</p>
+    <button type="button" className="btn secondary" aria-expanded={open} onClick={() => setOpen(!open)}>매달 저축액으로 계산</button>
+    {open && <div className="start-actions">
+      <label className="field">매달 모을 금액<input inputMode="numeric" placeholder="100000" value={monthly} onChange={e => setMonthly(e.target.value)} /></label>
+      {annual !== null && String(annual).length <= 19 ? <span>1년 납입액 {fmtWon(annual)}</span> :
+        monthly && <span role="alert">연간 19자리 이내가 되도록 양의 정수를 입력하세요.</span>}
+      <button type="button" className="btn primary" disabled={!annual || String(annual).length > 19} onClick={() => {
+        const patch = { annual: String(annual), frequency: "month" };
+        setPlans({ a: { ...plans.a, ...patch }, b: { ...plans.b, ...patch } });
+        resetResult();
+        setOpen(false);
+      }}>두 가정에 적용</button>
+    </div>}
     <form onSubmit={event => {
       event.preventDefault();
       if (!/^([1-9]\d?|100)$/.test(years)) return setError("기간은 1~100년 사이의 정수로 입력하세요.");

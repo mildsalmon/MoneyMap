@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { loadLoans } from "../../api/loans";
 import { loadPayoff, type Comparison, type Plan, type Review } from "../../api/payoff";
 import { fmtWon } from "../../format";
@@ -97,7 +97,7 @@ export function Payoff({ sid, criteria, scenario }: { sid: number; criteria: URL
     <h2>추가 상환 비교 · {scenario}</h2>
     <p>선택한 계정에서 상환한다고 가정합니다. 실제 기장과 수수료 추정은 하지 않습니다. 입력 조건은 재조회용 주소에 포함됩니다. 조회 월은 돌아갈 현금표의 월입니다.</p>
     {loans.error ? <p role="alert">{loans.error} <button className="btn" onClick={loans.reload}>계약 다시 조회</button></p>
-      : !loans.data ? <p>계약 조회 중…</p> : !loans.data.loans.length ? <p>잔액 대사에서 대출 계약을 먼저 등록하세요.</p> : <>
+      : !loans.data ? <p>계약 조회 중…</p> : !loans.data.loans.length ? <p>잔액 대사에서 대출 계약을 먼저 등록하세요. <Link to="/accounts/reconciliation/loans">첫 계약 등록하기</Link></p> : <>
         <form className="cash-filters" onChange={() => setDirty(true)} onSubmit={event => {
           event.preventDefault();
           const next = new URLSearchParams(criteria);

@@ -257,3 +257,22 @@ def test_concurrent_duplicate_and_competing_edits(client, deposit):
     row, = result["rows"]
     assert row["version"] == 2 and row["actual"] == "100"
     assert len(result["months"]) == 1
+
+
+def test_available_deposits_only_in_month_and_not_already_linked(client, deposit):
+    deposit(day="2026-01-31")
+    paid = deposit()
+    last = deposit(500, "2026-02-28")
+    deposit(day="2026-03-01")
+    url = "/api/salaries/deposits?month=2026-02"
+    assert client.get(url).status_code == 200
+    assert [p["transaction_id"] for p in client.get(url).json()] == [last["id"], paid["id"]]
+    save(client, statement(paid))
+    row, = client.get(url).json()
+    assert row["amount"] == "500"
+    assert row["account_path"] == "급여조회통장"
+    assert row["account_id"] == last["postings"][0]["account_id"]
+    assert report(client)["rows"][0]["account_id"] == row["account_id"]
+    assert row["posting_id"] == last["postings"][0]["posting_id"]
+    assert client.get("/api/salaries/deposits?month=2026-13").status_code == 422
+    assert client.get("/api/salaries/deposits?month=0000-01").status_code == 422

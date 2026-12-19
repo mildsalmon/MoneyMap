@@ -1,3 +1,4 @@
+import { MonthSteps } from "../MonthSteps";
 import { statisticsToday } from "../statisticsQuery";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { loadCashMonth, type Notice, type Summary } from "../../api/cashMonth";
@@ -81,6 +82,7 @@ export function CashMonth({ gen }: { gen: number }) {
         next.set("month", event.target.value);
         setParams(next, { replace: true });
       }} /></label>
+      {!payoff && <MonthSteps month={month} choose={value => setParams(filters(value, asOf, selected), { replace: true })} />}
       <label>마감 기준일<input type="date" value={asOf} onChange={event =>
         setParams(filters(month, event.target.value, selected), { replace: true })} /></label>
     </div>
@@ -88,6 +90,8 @@ export function CashMonth({ gen }: { gen: number }) {
       <button className="btn secondary" onClick={() => setParams({}, { replace: true })}>조건 초기화</button></div>
       : !data ? <p role="status">현금표를 불러오는 중…</p> : <>
         <fieldset><legend>현금 계정 · 사용 중인 원화 자산</legend>
+          {data.accounts.length > 1 && <button className="btn secondary"
+            onClick={() => setParams(filters(month, asOf, data.accounts.map(a => String(a.id))), { replace: true })}>모든 통장 합산</button>}
           {data.accounts.map(account => {
             const key = String(account.id);
             const active = selected.includes(key);
