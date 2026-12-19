@@ -7,10 +7,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from moneymap.amounts_json import preserve_posting_precision
 
+from moneymap.adapters.sqlite.entry_hints import entry_hints
 from moneymap.adapters.sqlite.transaction_input import SqliteTransactionInputQueries
 from moneymap.adapters.sqlite.expense_days import expense_accounts
 from moneymap.adapters.sqlite.transaction_history import SqliteTransactionHistory
 from moneymap.app_services.transaction_input import last_pair, recent_inputs
+from moneymap.domain.entry_hints import EntryHints
 from moneymap.domain.transaction_input import LastPair, RecentInput
 from moneymap.domain.transaction_edit import TransactionEdit
 from moneymap.domain.errors import DomainNotFoundError
@@ -210,6 +212,19 @@ def edit_transaction(txn_id: int, body: TransactionEdit, request: Request):
 @router.post("/api/transactions/{txn_id}/edit-result")
 def resolve_transaction_edit(txn_id: int, body: TransactionEdit, request: Request):
     return repos(request)["txns"].resolve_edit(txn_id, body)
+
+
+@router.get("/api/transaction-input/entry-hints")
+def input_entry_hints(
+    request: Request,
+    date: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    memo: str = Query(..., max_length=MAX_DESCRIPTION_LENGTH),
+) -> EntryHints:
+    try:
+        day = datetime.date.fromisoformat(date)
+    except ValueError as exc:
+        raise HTTPException(422, detail="올바른 거래일을 입력하세요") from exc
+    return entry_hints(request.state.conn, memo, day)
 
 
 @router.get("/api/transaction-input/last-pair", response_model=LastPair)

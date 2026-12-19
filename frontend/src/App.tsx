@@ -80,7 +80,7 @@ export function App() {
   const scenarioOverview = useMatch("/scenarios/:id");
   const cashMonth = useMatch("/scenarios/:id/cash-month");
   const onScenarioReport = !!cashMonth || (!!scenarioOverview && scenarioOverview.params.id !== "archived");
-  const readOnlyEntry = view === "dashboard" || onRules || onHistory || onSalaries || onFlow || onStatistics || onReconciliation || view === "fx" || onScenarioReport;
+  const readOnlyEntry = view === "input" || view === "dashboard" || onRules || onHistory || onSalaries || onFlow || onStatistics || onReconciliation || view === "fx" || onScenarioReport;
   const didMaterialize = useRef(false);
   useEffect(() => {
     if (didMaterialize.current) return;
