@@ -13,6 +13,7 @@ import { Reconciliation } from "./views/Reconciliation";
 import { Accounts } from "./views/Accounts";
 import { FxLedger } from "./views/FxLedger";
 import { Installments } from "./views/Installments";
+import { Commitments } from "./views/Commitments";
 import { Rules } from "./views/Rules";
 import { Scenarios } from "./views/Scenarios";
 import { ScenarioDetail } from "./views/scenarios/ScenarioDetail";
@@ -45,7 +46,8 @@ export function App() {
   const onFlow = useMatch("/money-flow/*") !== null;
   const onHistory = useMatch("/transactions") !== null;
   const onSalaries = useMatch("/transactions/salaries") !== null;
-  const view = onFlow ? "flow" : onReconciliation ? "accounts" : location.pathname.startsWith("/scenarios") ? "scenarios" : onHistory || onSalaries || /^\/transactions\/\d+\/edit$/.test(location.pathname) ? "history" : (Object.keys(paths) as View[]).find(key => paths[key] === location.pathname);
+  const onRules = useMatch("/rules/*") !== null;
+  const view = onRules ? "rules" : onFlow ? "flow" : onReconciliation ? "accounts" : location.pathname.startsWith("/scenarios") ? "scenarios" : onHistory || onSalaries || /^\/transactions\/\d+\/edit$/.test(location.pathname) ? "history" : (Object.keys(paths) as View[]).find(key => paths[key] === location.pathname);
   const setView = (next: View) => navigate(paths[next]);
   const [online, setOnline] = useState(true);
   const [status, setStatus] = useState<Awaited<ReturnType<typeof api.status>> | null>(null);
@@ -65,7 +67,7 @@ export function App() {
   }, []);
 
   const onStatistics = useMatch("/statistics") !== null;
-  const readOnlyEntry = onHistory || onSalaries || onFlow || onStatistics || onReconciliation || view === "fx";
+  const readOnlyEntry = onRules || onHistory || onSalaries || onFlow || onStatistics || onReconciliation || view === "fx";
   const didMaterialize = useRef(false);
   useEffect(() => {
     if (didMaterialize.current) return;
@@ -174,6 +176,7 @@ export function App() {
           <Route path="/accounts" element={<Accounts {...viewProps} />} />
           <Route path="/fx" element={<FxLedger refresh={refresh} />} />
           <Route path="/installments" element={<Installments {...viewProps} />} />
+          <Route path="/rules/commitments" element={<Commitments gen={gen} />} />
           <Route path="/rules" element={<Rules {...viewProps} />} />
           <Route path="/scenarios" element={<Scenarios {...viewProps} />} />
           <Route path="/scenarios/archived" element={<Scenarios {...viewProps} archived />} />
