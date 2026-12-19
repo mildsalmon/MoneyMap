@@ -23,6 +23,7 @@
 .history-pager > span:first-child { margin-right: auto; }
 @media (max-width: 900px) { .history-query { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
 @media (max-width: 720px) {
+  .history-salary-link { display: inline-flex; align-items: center; min-height: 44px; }
   .history-page .btn, .history-query input, .history-query select { min-height: 44px; }
   .history-pager > span:first-child { width: 100%; }
 }

@@ -25,17 +25,9 @@ async function mockHistory(page: Page, list: Txn[], tagList = ["데이트", "여
   return requests;
 }
 
-// On direct entry App materializes and refreshes the ledger after the first
-// rows can already be visible. Wait for the replacement rows before acting.
-async function openRefreshedHistory(page: Page, search: string, count: number) {
-  let startup: Route | undefined;
-  await page.route("**/api/materialize", route => { startup = route; }, { times: 1 });
+async function openHistory(page: Page, search: string, count: number) {
   await page.goto(`/transactions?${search}`);
-  await expect(rows(page)).toHaveCount(count);
-  const firstGeneration = await rows(page).last().elementHandle();
-  await expect.poll(() => !!startup).toBe(true);
-  await startup!.continue();
-  await expect.poll(() => firstGeneration.evaluate(row => row.isConnected)).toBe(false);
+  await expect(page.locator(".side .health")).not.toContainText("상태 확인 중…");
   await expect(rows(page)).toHaveCount(count);
 }
 
@@ -57,17 +49,7 @@ test("local recent month, defaults URL, presets immediately apply tag drafts and
 
 test("drafts do not fetch, dirty pager locks, Enter applies and pagination replaces exactly 100 rows", async ({ page }) => {
   const requests = await mockHistory(page, Array.from({ length: 201 }, (_, i) => sample(i + 1)));
-  let startup: Route | undefined;
-  await page.route("**/api/materialize", route => { startup = route; });
-  await page.goto(`/transactions?${range}&page=1`); await expect(rows(page)).toHaveCount(100);
-  // Force startup to finish after the first rows, as on a slower CI runner.
-  // Its generation refresh is independent of editing the filter draft.
-  const firstRow = await rows(page).first().elementHandle();
-  await expect.poll(() => !!startup).toBe(true);
-  await startup!.fulfill({ json: { created: 0, transactions: [] } });
-  await expect(page.locator(".side .health")).not.toContainText("상태 확인 중…");
-  await expect.poll(() => firstRow!.evaluate(element => element.isConnected)).toBe(false);
-  await expect(rows(page)).toHaveCount(100);
+  await openHistory(page, `${range}&page=1`, 100);
   const initial = requests.length;
   await page.getByLabel("종료일", { exact: true }).fill("2026-09-29");
   expect(requests).toHaveLength(initial); await expect(page.getByRole("button", { name: "다음", exact: true })).toBeDisabled();
@@ -113,7 +95,7 @@ test("tag catalog failure keeps selected tag and page; retry cannot change draft
 
 test("new request hides old rows through failure; retry uses applied conditions, and older responses cannot win", async ({ page }) => {
   await mockHistory(page, [sample(1)]);
-  await openRefreshedHistory(page, `${range}&page=1`, 1);
+  await openHistory(page, `${range}&page=1`, 1);
   const ending = (day: string) => (url: URL) => url.pathname === "/api/transaction-history" && url.searchParams.get("end") === day;
   const applied = ending("2026-09-29");
   let fail!: () => void;
@@ -231,7 +213,7 @@ test("late tag choices do not change form height or a scrolled ledger position",
     await catalogReady;
     await route.fulfill({ json: ["데이트", "새 태그"] });
   });
-  await openRefreshedHistory(page, `${range}&tag=${encodeURIComponent("데이트")}&page=2`, 100);
+  await openHistory(page, `${range}&tag=${encodeURIComponent("데이트")}&page=2`, 100);
   await expect(page.getByText("목록 확인 중…", { exact: true })).toBeVisible();
   await rows(page).last().scrollIntoViewIfNeeded();
   const height = await page.locator(".history-query").evaluate(e => e.getBoundingClientRect().height);
@@ -346,4 +328,27 @@ test("real delete response loss keeps uncertainty even if reread shows no row", 
     await expect(page.getByText("삭제 결과를 확인할 수 없습니다. 목록을 다시 조회해 주세요.")).toBeVisible();
     expect(deletes).toBe(1);
   } finally { await request.delete(`${base}/transactions/${txns[0].id}`); }
+});
+
+test("거래 내역의 기본 주소를 정리할 때 처음 입력한 시작일을 유지한다", async ({ page }) => {
+  await mockHistory(page, []);
+  // Enter a date on the first render, before the router replaces the bare URL.
+  await page.addInitScript(() => {
+    const observer = new MutationObserver(() => {
+      const input = document.querySelector<HTMLInputElement>("#history-start");
+      if (!input) return;
+      observer.disconnect();
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(input, "2005-03-15");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  });
+  await page.goto("/transactions");
+  await expect(page).toHaveURL(url => url.searchParams.get("page") === "1");
+  await expect(page.locator(".history-empty")).toBeVisible();
+  await expect(page.getByLabel("시작일", { exact: true })).toHaveValue("2005-03-15");
+  await page.getByLabel("종료일", { exact: true }).fill("2005-03-15");
+  await submit(page).click();
+  await expect(page).toHaveURL(url => url.searchParams.get("start") === "2005-03-15" && url.searchParams.get("end") === "2005-03-15");
 });

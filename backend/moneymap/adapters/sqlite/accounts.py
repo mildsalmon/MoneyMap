@@ -66,6 +66,7 @@ class SqliteAccountRepository:
             desired = validate_account_create(account, accounts)
             if desired.parent_id is not None:
                 self.assert_rule_free_before_grouping(desired.parent_id)
+                self._assert_no_investments(desired.parent_id)
             position = _next_sibling_position(
                 self._conn,
                 desired.type.value,
@@ -155,9 +156,18 @@ class SqliteAccountRepository:
             accounts = self.find_all()
             validate_parent_versions(accounts, command.parent_versions)
             desired = validate_account_settings_transition(current, command, accounts)
+            if desired.is_overdraft and not current.is_overdraft and self._conn.execute(
+                "SELECT 1 FROM valuations WHERE account_id=? LIMIT 1", (current.id,)
+            ).fetchone():
+                raise DomainConflictError(
+                    "월말 평가액을 기록한 투자 계정은 마이너스통장으로 변경할 수 없습니다",
+                    code="valued_account_overdraft",
+                )
             moved = desired.parent_id != current.parent_id
             position = current.position
             if moved:
+                if desired.parent_id is not None:
+                    self._assert_no_investments(desired.parent_id)
                 position = _next_sibling_position(
                     self._conn,
                     desired.type.value,
@@ -277,6 +287,7 @@ class SqliteAccountRepository:
                         code="overdraft_cannot_be_group",
                     )
                 self.assert_rule_free_before_grouping(account_id)
+                self._assert_no_investments(account_id)
                 if self.has_postings(account_id):
                     raise DomainValidationError(
                         "이 계정에는 이미 거래가 있어 그룹으로 바꿀 수 없습니다 (거래를 옮긴 뒤 시도하세요)",
@@ -327,7 +338,10 @@ class SqliteAccountRepository:
                 existing_id = self._find_id_by_path(item.path, item.type)
                 if existing_id is not None:
                     existing = self.find_by_id(existing_id)
-                    if existing.archived or existing.is_system or existing.include_in_cash or existing.is_overdraft:
+                    if (
+                        existing.archived or existing.is_system or existing.include_in_cash
+                        or existing.is_overdraft or self._has_investments(existing_id)
+                    ):
                         unavailable_paths.add((item.type, item.path))
                         skipped += 1
                         continue
@@ -467,6 +481,21 @@ class SqliteAccountRepository:
             "SELECT COUNT(*) FROM accounts WHERE parent_id=? AND archived=0",
             (account_id,),
         ).fetchone()[0]
+
+    def _has_investments(self, account_id: int) -> bool:
+        return self._conn.execute(
+            """SELECT 1 FROM valuations WHERE account_id=?
+               UNION ALL SELECT 1 FROM dividends WHERE account_id=?
+               UNION ALL SELECT 1 FROM fills WHERE account_id=? LIMIT 1""",
+            (account_id, account_id, account_id),
+        ).fetchone() is not None
+
+    def _assert_no_investments(self, account_id: int) -> None:
+        if self._has_investments(account_id):
+            raise DomainConflictError(
+                "평가액·배당·체결을 기록한 투자 계정은 그룹으로 변경할 수 없습니다",
+                code="investment_account_requires_leaf",
+            )
 
     def assert_rule_free_before_grouping(self, account_id: int) -> None:
         if self.rule_reference_count(account_id):

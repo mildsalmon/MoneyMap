@@ -1,10 +1,9 @@
 import { accountListUrl, expect, test, type Page, type Request, type Route } from "./test";
 
 async function waitForStartup(page: Page) {
-  const materialized = page.waitForResponse(response => response.url().endsWith("/api/materialize") && response.ok());
   const statusLoaded = page.waitForResponse(response => response.url().endsWith("/api/status") && response.ok());
   await page.goto("/scenarios");
-  await Promise.all([materialized, statusLoaded]);
+  await statusLoaded;
   await expect(page.locator(".side .health")).not.toContainText("상태 확인 중…");
   await expect(page.getByText("목록을 불러오는 중…", { exact: true })).toBeHidden();
 }

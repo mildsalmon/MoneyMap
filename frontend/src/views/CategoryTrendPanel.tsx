@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "reac
 import { Link } from "react-router-dom";
 import { fmtAbbrev, fmtWon } from "../format";
 import { historySearch } from "./historyQueryState";
+import { ExpenseCalendar } from "./ExpenseCalendar";
 import { monthEnd, offsetMonth, trendMonths, trendPoint, type Ledger, type Metric, type SeriesKey } from "./categoryTrends";
 import type { Filters } from "./moneyFlowModel";
 import "./categoryTrends.css";
@@ -111,27 +112,36 @@ function LinePlot({ series, months, today, metric, compare, average }: {
   </>;
 }
 
-export function CategoryTrendPanel({ data, today, end, filters, children }: {
+export type TrendState = {
+  mode: Mode; kind: "expense" | "income"; metric: Metric; length: number; moving: boolean;
+  parent: string; selection: number[] | null; calendar: string; weekStart: "sun" | "mon";
+};
+export const initialTrend: TrendState = {
+  mode: "summary", kind: "expense", metric: "amount", length: 12, moving: false,
+  parent: "", selection: null, calendar: "", weekStart: "sun",
+};
+
+export function CategoryTrendPanel({ data, today, end, filters, children, gen, state, update }: {
   data: Ledger; today: string; end: string; filters: Filters; children: ReactNode;
+  gen: number; state: TrendState; update: (change: Partial<TrendState>) => void;
 }) {
-  const [mode, setMode] = useState<Mode>("summary");
-  const [kind, setKind] = useState<"expense" | "income">("expense");
-  const [metric, setMetric] = useState<Metric>("amount");
-  const [length, setLength] = useState(12);
-  const [moving, setMoving] = useState(false);
-  const [parent, setParent] = useState("");
-  const [selection, setSelection] = useState<number[] | null>(null);
+  const { mode, kind, metric, length, moving, parent, selection, calendar, weekStart } = state;
+  const setSelection = (selection: number[] | null) => update({ selection });
   const tabs = <div className="ct-tabs">
     {(["summary", "trend", "compare"] as const).map((tab, i) =>
-      <button key={tab} onClick={() => setMode(tab)} aria-pressed={mode === tab}>
+      <button key={tab} onClick={() => update({ mode: tab })} aria-pressed={mode === tab}>
         {["기간별 수지", "분류별 추이", "전년 동월 비교"][i]}
       </button>)}
   </div>;
   const compare = mode === "compare", average = !compare && moving;
-  const months = useMemo(() => trendMonths(data.firstMonth, end, length), [data.firstMonth, end, length]);
+  const firstMonth = calendar && calendar < data.firstMonth ? calendar : data.firstMonth;
+  const months = useMemo(() => trendMonths(firstMonth, end, length), [firstMonth, end, length]);
   const { salaryOnly, excludeTax } = filters;
-  const roots = useMemo(() => mode === "summary" ? [] : data.report("", { salaryOnly, excludeTax })[kind],
-    [mode, data, salaryOnly, excludeTax, kind]);
+  const roots = useMemo(() => {
+    if (mode === "summary") return [];
+    const retained = calendar && selection ? { ids: selection, subtree: !parent } : undefined;
+    return data.report("", { salaryOnly, excludeTax }, retained)[kind];
+  }, [mode, data, salaryOnly, excludeTax, kind, calendar, selection, parent]);
   const nested = roots.filter(c => c.children.some(child => child.id !== c.id));
   const group = nested.find(c => String(c.id) === parent);
   const options = useMemo(() => (group ? group.children : roots).map(({ id, name }) => {
@@ -140,31 +150,39 @@ export function CategoryTrendPanel({ data, today, end, filters, children }: {
     const total = points.reduce((sum, p) => sum + (p.value ?? 0n), 0n);
     return { ...key, name, points, total };
   }).sort((a, b) => a.total === b.total ? a.id - b.id : a.total > b.total ? -1 : 1), [group, roots, data, months, metric]);
-  if (mode === "summary") return <>{tabs}{children}</>;
+
   const byId = new Map(options.map(o => [o.id, o]));
   const available = selection?.filter(id => byId.has(id));
-  const selected = selection?.length === 0 ? [] : available?.length ? available : options.slice(0, 3).map(o => o.id);
+  const selected = available && (calendar || available.length || selection?.length === 0)
+    ? available : options.slice(0, 3).map(o => o.id);
+  // A new drill-down or "top 3" starts with a ranking. Pin its IDs before
+  // the next refresh so deleting the last posting cannot switch the scope.
+  useLayoutEffect(() => {
+    if (mode !== "summary" && calendar && selection === null && selected.length) {
+      update({ selection: selected });
+    }
+  }, [mode, calendar, selection, selected, update]);
+  if (mode === "summary") return <>{tabs}{children}</>;
   const series: Series[] = selected.map((id, i) => ({
     ...byId.get(id)!, color: palette[i] ?? `hsl(${i * 137.5} 62% 36%)`,
   }));
-  const chooseParent = (id: string) => { setParent(id); setSelection(null); };
   return <>{tabs}
     <section aria-label="분류별 그래프" className="ct-panel">
       <div className="mf-controls">
         <select aria-label="수입 또는 지출" value={kind} onChange={e => {
-          setKind(e.target.value === "income" ? "income" : "expense"); chooseParent("");
+          update({ kind: e.target.value === "income" ? "income" : "expense", parent: "", selection: null, calendar: "" });
         }}><option value="expense">지출</option><option value="income">수입</option></select>
-        <select aria-label="조회 기간" value={length} onChange={e => setLength(Number(e.target.value))}>
+        <select aria-label="조회 기간" value={length} onChange={e => update({ length: Number(e.target.value) })}>
           <option value="6">최근 6개월</option><option value="12">최근 12개월</option><option value="0">전체 기간</option>
         </select>
-        <select aria-label="표시 기준" value={metric} onChange={e => setMetric(e.target.value === "count" ? "count" : "amount")}>
+        <select aria-label="표시 기준" value={metric} onChange={e => update({ metric: e.target.value === "count" ? "count" : "amount" })}>
           <option value="amount">금액</option><option value="count">거래 건수</option>
         </select>
-        <select aria-label="세부 분류" value={group?.id ?? ""} onChange={e => chooseParent(e.target.value)}>
+        <select aria-label="세부 분류" value={group?.id ?? ""} onChange={e => update({ parent: e.target.value, selection: null })}>
           <option value="">대분류 전체</option>
           {nested.map(c => <option key={c.id} value={c.id}>{c.name} 세부</option>)}
         </select>
-        {!compare && <label><input type="checkbox" checked={moving} onChange={e => setMoving(e.target.checked)} />3개월 이동평균</label>}
+        {!compare && <label><input type="checkbox" checked={moving} onChange={e => update({ moving: e.target.checked })} />3개월 이동평균</label>}
         <div role="group" aria-label="분류 선택" className="mf-controls">
           <button disabled={!options.length} onClick={() => setSelection(null)}>상위 3개</button>
           <button disabled={selected.length === options.length} onClick={() => setSelection(options.map(o => o.id))}>모두 선택</button>
@@ -185,10 +203,16 @@ export function CategoryTrendPanel({ data, today, end, filters, children }: {
         <p className="muted">기록이 없는 달은 선이 끊깁니다. {end === today.slice(0, 7) && `이번 달은 ${today}까지입니다. `}
           {compare && "전년은 해당 월 전체를 표시합니다. "}
           {metric === "count" && "환불을 포함하며 한 거래는 분류마다 한 번만 셉니다."}</p>
+        {kind === "expense" && months.includes(calendar) && <ExpenseCalendar month={calendar} ids={selected} subtree={!group}
+          gen={gen} weekStart={weekStart} changeWeek={weekStart => update({ weekStart })}
+          total={series.reduce((sum, item) => sum + (data.statistics(calendar, item.id, item.subtree)?.amount ?? 0n), 0n)} />}
         <div className="table-scroll ct-values">
           <table className="ledger" aria-label="월별 분류 값">
             <thead><tr><th>월</th>{series.map(s => <th className="num" key={s.id}><i style={{ color: s.color }} />{s.name}</th>)}</tr></thead>
-            <tbody>{months.map((m, i) => <tr key={m}><th scope="row">{m}</th>
+            <tbody>{months.map((m, i) => <tr key={m}><th scope="row">
+              {kind === "expense" ? <button aria-label={`${m} 지출 달력`} aria-expanded={calendar === m}
+                onClick={() => update({ calendar: calendar === m ? "" : m, selection: selected })}>{m}</button> : m}
+            </th>
               {series.map(s => {
                 const p = s.points[i];
                 const link = (month: string, v: bigint | null) => {

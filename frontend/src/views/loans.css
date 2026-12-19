@@ -1,0 +1,19 @@
+.loans, .loan-account { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.loans .panel, .loan-account { margin-block: 16px; }
+.loans h2, .loan-account h2 { font-size: 18px; margin-top: 0; }
+.loan-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; grid-column: 1 / -1; }
+.loans label { display: grid; gap: 6px; min-width: 0; max-width: 100%; }
+.loans :is(input, select) { border: 1px solid var(--line-strong); border-radius: 8px; padding: 8px; background: var(--surface); color: var(--ink); font-size: 16px; }
+.loan-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.loan-metrics div { padding: 12px; background: var(--workspace); border-radius: 12px; }
+.loan-metrics div:first-child { background: var(--accent-soft); }
+.loan-metrics dd { margin: 6px 0 0; text-align: right; font-size: 18px; font-weight: 650; }
+.loans :is(strong, [role=alert]) { color: var(--warning); }
+.loans ul { padding: 0; list-style: none; }
+.loans li, .loans details { border-top: 1px solid var(--line); padding-block: 8px; }
+.loans li :is(button,a) { margin-left: 8px; }
+@media (max-width: 720px) {
+  .loan-metrics { grid-template-columns: minmax(0, 1fr); }
+  .loan-metrics div { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+  .loan-metrics dd { margin: 0; }
+}

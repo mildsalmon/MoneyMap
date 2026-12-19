@@ -39,6 +39,7 @@ export function ledger(accounts: Account[], transactions: Txn[], today: string) 
     const month = t.date.slice(0, 7);
     const bucket: Bucket = months.get(month) ?? { excluded: 0, direct: new Map(), roots: new Map() };
     months.set(month, bucket);
+    if (t.fx_id || t.postings.some(posting => byId.get(posting.account_id)?.is_system)) continue;
     if (!t.postings.every(p => p.amount.currency === "KRW" && byId.get(p.account_id)?.currency === "KRW")) {
       bucket.excluded++;
       continue;
@@ -61,7 +62,7 @@ export function ledger(accounts: Account[], transactions: Txn[], today: string) 
     return (subtree ? bucket.roots : bucket.direct).get(id) ?? { amount: 0n, count: 0n };
   }
 
-  function report(period: string, filters: Filters) {
+  function report(period: string, filters: Filters, retained?: { ids: number[]; subtree: boolean }) {
     const selected = [...months].filter(([month]) => month.startsWith(period));
     const direct = new Map<number, bigint>();
     let excluded = 0;
@@ -70,6 +71,12 @@ export function ledger(accounts: Account[], transactions: Txn[], today: string) 
       for (const [id, totals] of bucket.direct) direct.set(id, (direct.get(id) ?? 0n) + totals.amount);
     }
     const groups = new Map<number, Category>();
+    for (const id of retained?.ids ?? []) {
+      const root = paths.get(id)?.root;
+      if (!root || root.type !== "expense" || (filters.excludeTax && root.name === "세금")) continue;
+      if (retained?.subtree) groups.set(root.id, { id: root.id, name: root.name, value: 0n, children: [] });
+      else if (!direct.has(id)) direct.set(id, 0n);
+    }
     for (const [id, value] of direct) {
       const { root, label } = paths.get(id)!;
       if (root.type === "income" && filters.salaryOnly && root.name !== "급여") continue;

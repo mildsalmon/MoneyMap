@@ -21,8 +21,30 @@
 .ct-values tbody th { position: sticky; left: 0; background: var(--surface); }
 .ct-values a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .ct-values td div { color: var(--muted); font-size: 12px; }
+.ct-values th button::after { content: " 달력"; color: var(--accent); }
+.expense-calendar { display: grid; gap: 10px; }
+.expense-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; text-align: center; }
+.expense-grid > :is(div, a) {
+  display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-height: 72px; padding: 6px 1px;
+  border-radius: 8px; background: var(--workspace); color: var(--muted); font-size: 13px;
+}
+.expense-grid > a { background: var(--accent-soft); color: var(--ink); text-decoration: none; }
+.expense-grid > a:hover, .expense-grid > a:focus-visible { outline: 2px solid var(--accent); }
+.expense-grid > a span { font-weight: 650; }
 @media (max-width: 720px) {
+  .main:has(.money-flow) .banner button { min-width: 44px; min-height: 44px; }
+  .main:has(.money-flow) .banner .badge { white-space: normal; overflow-wrap: anywhere; }
+  .money-flow input[type=checkbox] {
+    appearance: none; display: grid; place-content: center; width: 44px; height: 44px;
+    flex: none; margin: 0; cursor: pointer; accent-color: var(--accent);
+  }
+  .money-flow input[type=checkbox]::before {
+    content: ""; width: 18px; height: 18px; border: 1px solid var(--muted); border-radius: 4px;
+    font: 700 14px/18px sans-serif; text-align: center;
+  }
+  .money-flow input[type=checkbox]:checked::before { content: "✓"; color: white; background: var(--accent); border-color: var(--accent); }
   .ct-tabs button { padding: 5px 7px; font-size: 13px; }
   .ct-values > .ledger { min-width: 100%; }
-  .ct-values a { display: inline-flex; align-items: center; min-height: 44px; }
+  .ct-values a { display: inline-flex; align-items: center; justify-content: end; min-height: 44px; min-width: 44px; }
+  .expense-grid > :is(div, a) { font-size: 12px; }
 }

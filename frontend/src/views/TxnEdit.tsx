@@ -71,7 +71,11 @@ function EditSession({ initial, gen, refresh, showToast }: ViewProps & { initial
     if (promptLocation.current === blocker.location.key) return;
     promptLocation.current = blocker.location.key;
     if (window.confirm(locked ? "저장 결과가 아직 확인되지 않았습니다. 화면을 떠날까요?" : "저장하지 않은 변경사항을 버리고 이동할까요?")) {
-      allowExit.current = true; blocker.proceed();
+      // A save can resolve between accepting the prompt and effect cleanup.
+      // Still refresh the ledger, but give navigation to the chosen destination.
+      alive.current = false;
+      allowExit.current = true;
+      blocker.proceed();
     } else blocker.reset();
   }, [blocker, locked]);
   useEffect(() => {
@@ -87,11 +91,12 @@ function EditSession({ initial, gen, refresh, showToast }: ViewProps & { initial
   const field = (name: "date" | "item" | "memo" | "amount", value: string) => change(d => editField(d, name, value));
   const back = (saved?: TransactionDetail) => {
     const filter = returnTo.query?.tag ?? returnTo.tagFilter;
-    const accountId = returnTo.query?.accountId;
+    const ids = returnTo.query?.expenseIds ?? returnTo.query?.accountId;
     const currentTree = (accounts.data ?? []).map(a => ({
       ...a, parent_id: a.current_parent_id === undefined ? a.parent_id : a.current_parent_id,
     }));
-    const accountIds = accountId ? (returnTo.query?.accountScope === "direct" ? [Number(accountId)] : withDescendants(currentTree, Number(accountId))) : null;
+    const accountIds = ids?.split(",").flatMap(id => returnTo.query?.accountScope === "direct"
+      ? [Number(id)] : withDescendants(currentTree, Number(id)));
     const filtered = saved && ((accountIds && !saved.postings.some(p => accountIds.includes(p.account_id))) || (filter && !saved.tags.includes(filter))
       || (returnTo.query && (saved.date < returnTo.query.start || saved.date > returnTo.query.end)));
     const notice = saved ? (filtered ? "수정한 거래가 현재 조회 조건에 해당하지 않아 목록에 표시되지 않습니다." : "거래를 수정했습니다.") : undefined;

@@ -1,4 +1,6 @@
 .reconciliation { max-width: 820px; }
+.reconciliation a, .loans a, .loans summary { display: inline-flex; align-items: center; color: var(--accent); font-weight: 650; cursor: pointer; }
+.reconciliation :is(a, button, input, select), .loans :is(a, button, input, select, summary) { min-width: 44px; min-height: 44px; max-width: 100%; }
 .reconciliation .panel { margin-block: 16px; }
 .reconcile-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 14px; border: 0; padding: 0; margin: 0; min-width: 0; }
 .reconcile-fields legend { font-weight: 650; padding: 0; margin-block: 12px; }

@@ -2,19 +2,32 @@ import { Routes, Route, useNavigate, useLocation, useMatch } from "react-router-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeftRight, BarChart3, Workflow, CreditCard, FolderTree, GitBranch, PenLine, Repeat, ScrollText } from "lucide-react";
 import { api } from "./api";
+import { Valuations } from "./views/Valuations";
+import { NetWorth } from "./views/NetWorth";
 import { Dashboard } from "./views/Dashboard";
 import { MoneyFlow } from "./views/MoneyFlow";
+import { Allocations } from "./views/Allocations";
+import { ExpenseReview } from "./views/ExpenseReview";
 import { Statistics } from "./views/Statistics";
 import { TxnInput } from "./views/TxnInput";
 import { TxnEdit } from "./views/TxnEdit";
 import { History, useHistoryDeletion } from "./views/History";
+import { Projects } from "./views/Projects";
+import { Salaries } from "./views/Salaries";
 import { Reconciliation } from "./views/Reconciliation";
+import { Loans } from "./views/Loans";
 import { Accounts } from "./views/Accounts";
+import { PositionsMonth } from "./views/PositionsMonth";
+import { Fills } from "./views/Fills";
+import { Dividends } from "./views/Dividends";
 import { FxLedger } from "./views/FxLedger";
 import { Installments } from "./views/Installments";
+import { Commitments } from "./views/Commitments";
 import { Rules } from "./views/Rules";
+import { Compound } from "./views/scenarios/Compound";
 import { Scenarios } from "./views/Scenarios";
 import { ScenarioDetail } from "./views/scenarios/ScenarioDetail";
+import { CashMonth } from "./views/scenarios/CashMonth";
 
 export type View = "dashboard" | "statistics" | "flow" | "input" | "history" | "accounts" | "rules" | "scenarios" | "installments" | "fx";
 
@@ -42,7 +55,14 @@ export function App() {
   const paths: Record<View, string> = { dashboard: "/", statistics: "/statistics", flow: "/money-flow", input: "/transactions/new", history: "/transactions", accounts: "/accounts", rules: "/rules", scenarios: "/scenarios", fx: "/fx", installments: "/installments" };
   const onReconciliation = useMatch("/accounts/reconciliation/*") !== null;
   const onFlow = useMatch("/money-flow/*") !== null;
-  const view = onFlow ? "flow" : onReconciliation ? "accounts" : location.pathname.startsWith("/scenarios") ? "scenarios" : /^\/transactions\/\d+\/edit$/.test(location.pathname) ? "history" : (Object.keys(paths) as View[]).find(key => paths[key] === location.pathname);
+  const projects = useMatch("/transactions/projects");
+  const onHistory = useMatch("/transactions") !== null || !!projects;
+  const salaryAlias = useMatch("/salaries");
+  const onSalaries = useMatch("/transactions/salaries") !== null || !!salaryAlias;
+  const onRules = useMatch("/rules/*") !== null;
+  const onNetWorth = useMatch("/net-worth") !== null;
+  const onClosing = useMatch("/valuations") !== null || onNetWorth;
+  const view = location.pathname.startsWith("/fx/") ? "fx" : onClosing ? "dashboard" : onRules ? "rules" : onFlow ? "flow" : onReconciliation ? "accounts" : location.pathname.startsWith("/scenarios") ? "scenarios" : onHistory || onSalaries || /^\/transactions\/\d+\/edit$/.test(location.pathname) ? "history" : (Object.keys(paths) as View[]).find(key => paths[key] === location.pathname);
   const setView = (next: View) => navigate(paths[next]);
   const [online, setOnline] = useState(true);
   const [status, setStatus] = useState<Awaited<ReturnType<typeof api.status>> | null>(null);
@@ -61,8 +81,14 @@ export function App() {
     api.status().then(setStatus).catch(() => {});
   }, []);
 
-  const onStatistics = useMatch("/statistics") !== null;
-  const readOnlyEntry = onFlow || onStatistics || onReconciliation || view === "fx";
+  const onStatistics = useMatch("/statistics/*") !== null;
+  const onInput = useMatch(paths.input) !== null;
+  const onScenarioList = useMatch("/scenarios") !== null;
+  const scenarioOverview = useMatch("/scenarios/:id");
+  const cashMonth = useMatch("/scenarios/:id/cash-month");
+  const onScenarioReport = onScenarioList || !!cashMonth || (!!scenarioOverview && scenarioOverview.params.id !== "archived");
+  const readOnlyEntry = onInput || view === "dashboard" || onRules || onHistory || onSalaries
+    || onFlow || onStatistics || onReconciliation || view === "fx" || onScenarioReport;
   const didMaterialize = useRef(false);
   useEffect(() => {
     if (didMaterialize.current) return;
@@ -158,22 +184,36 @@ export function App() {
         )}
 
         <Routes>
+          <Route path="/valuations" element={<Valuations gen={gen} />} />
+          <Route path="/net-worth" element={<NetWorth gen={gen} />} />
           <Route path="/" element={<Dashboard {...viewProps} />} />
           <Route path="/money-flow" element={<MoneyFlow gen={gen} />} />
+          <Route path="/statistics/expense-review" element={<ExpenseReview />} />
+          <Route path="/statistics/allocations" element={<Allocations gen={gen} />} />
+          <Route path="/salaries" element={<Salaries gen={gen} />} />
           <Route path="/statistics" element={<Statistics {...viewProps} />} />
           <Route path="/money-flow/history" element={<History {...viewProps} deletion={historyDeletion} readOnly />} />
+          <Route path="/transactions/projects" element={<Projects />} />
+          <Route path="/transactions/salaries" element={<Salaries gen={gen} />} />
           <Route path="/transactions/new" element={<TxnInput {...viewProps} />} />
           <Route path="/transactions/:id/edit" element={<TxnEdit {...viewProps} />} />
           <Route path="/transactions" element={<History {...viewProps} deletion={historyDeletion} />} />
           <Route path="/accounts/reconciliation/history" element={<History {...viewProps} deletion={historyDeletion} readOnly />} />
-          <Route path="/accounts/reconciliation" element={<Reconciliation refresh={refresh} />} />
+          <Route path="/accounts/reconciliation" element={<Reconciliation refresh={refresh} gen={gen} />} />
+          <Route path="/accounts/reconciliation/loans" element={<Loans gen={gen} />} />
           <Route path="/accounts" element={<Accounts {...viewProps} />} />
+          <Route path="/fx/positions" element={<PositionsMonth gen={gen} />} />
+          <Route path="/fx/fills" element={<Fills gen={gen} />} />
+          <Route path="/fx/dividends" element={<Dividends gen={gen} />} />
           <Route path="/fx" element={<FxLedger refresh={refresh} />} />
           <Route path="/installments" element={<Installments {...viewProps} />} />
+          <Route path="/rules/commitments" element={<Commitments gen={gen} />} />
           <Route path="/rules" element={<Rules {...viewProps} />} />
+          <Route path="/scenarios/compound" element={<Compound />} />
           <Route path="/scenarios" element={<Scenarios {...viewProps} />} />
           <Route path="/scenarios/archived" element={<Scenarios {...viewProps} archived />} />
           <Route path="/scenarios/:id" element={<ScenarioDetail {...viewProps} />} />
+          <Route path="/scenarios/:id/cash-month" element={<CashMonth gen={gen} />} />
           <Route path="/scenarios/:id/:tab" element={<ScenarioDetail {...viewProps} />} />
           <Route path="*" element={<section><h1>페이지를 찾을 수 없습니다</h1><button className="btn" onClick={() => navigate("/")}>대시보드로</button></section>} />
         </Routes>

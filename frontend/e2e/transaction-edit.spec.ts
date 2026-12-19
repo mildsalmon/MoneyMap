@@ -38,7 +38,6 @@ async function account(request: APIRequestContext, type = "asset") {
 }
 async function openHistory(page: Page, pageNumber = 1) {
   await page.goto(`/transactions?start=2026-01-01&end=2026-12-31&tag=데이트&page=${pageNumber}`);
-  // Startup materialization refreshes history and replaces its initial rows.
   await expect(page.locator(".side .health")).not.toContainText("상태 확인 중…");
 }
 async function realTransaction(request: APIRequestContext) {
@@ -293,20 +292,20 @@ test("saved edit restores actual long-list scroll and focus", async ({ page }) =
   await expect.poll(() => page.locator(".main").evaluate(e => e.scrollTop)).toBe(scroll);
 });
 
-test("history setup waits for startup refresh before exposing rows to scroll tests", async ({ page }) => {
+test("delayed startup status preserves history rows and edit targets", async ({ page }) => {
   await mockEditor(page, makeDetail(), false);
-  let startup: Route | undefined;
-  await page.route("**/api/materialize", route => { startup = route; });
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/status", async route => { await gate; await route.continue(); });
   let ready = false;
   const opening = openHistory(page).then(() => { ready = true; });
   const button = page.locator("#edit-transaction-71");
   await expect(button).toBeVisible();
-  await expect.poll(() => !!startup).toBe(true);
   const initialButton = await button.elementHandle();
   const readyBeforeRefresh = ready;
-  await startup!.fulfill({ json: { created: 0, transactions: [] } });
+  release();
   await opening;
-  await expect.poll(() => initialButton!.evaluate(element => element.isConnected)).toBe(false);
+  expect(await initialButton!.evaluate(element => element.isConnected)).toBe(true);
   await expect(button).toBeVisible();
   expect(readyBeforeRefresh).toBe(false);
   await button.scrollIntoViewIfNeeded();
@@ -388,4 +387,27 @@ test("mobile shared editor supports IME, multiline memo, keyboard and accessible
   const audit = await new AxeBuilder({ page }).include(".txn-page").withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
   expect(audit.violations).toEqual([]);
   await page.screenshot({ path: testInfo.outputPath("transaction-edit-mobile.png"), fullPage: true });
+});
+
+test("화면 이동을 승인하는 순간 저장 응답이 도착해도 이동할 화면을 바꾸지 않는다", async ({ page }) => {
+  const original = makeDetail();
+  await mockEditor(page, original);
+  // Release the PUT during confirmation, before React cleans up the editor.
+  await page.evaluate(() => {
+    const fetchOriginal = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await fetchOriginal(...args);
+      if (args[1]?.method !== "PUT") return response;
+      return new Promise<Response>(resolve => {
+        window.confirm = () => { resolve(response); return true; };
+        document.documentElement.dataset.saveReady = "true";
+      });
+    };
+  });
+  await memo(page).fill("이동 직전 저장");
+  await save(page).click();
+  await expect(page.locator("html")).toHaveAttribute("data-save-ready", "true");
+  await page.locator("nav").getByRole("button", { name: "계정·개시잔액", exact: true }).click();
+  await expect(page.getByRole("button", { name: "표준 계정과목 추가" })).toBeVisible();
+  await expect(page).toHaveURL(/\/accounts$/);
 });

@@ -26,20 +26,22 @@ export function History(props: ViewProps & { readOnly?: boolean; deletion: Retur
   const tags = useQuery(`history-tags:${props.gen}`, signal => api.tags(signal));
   const [tagCache, setTagCache] = useState<string[]>([]);
   useEffect(() => { if (tags.data) setTagCache(tags.data); }, [tags.data]);
-  // URL changes own a fresh draft/request session. Mutation refreshes must not
-  // remount it: edit restoration and drafts survive generation changes.
-  return <HistorySession key={location.search} {...props} accounts={accounts} tags={tags} tagCache={tagCache}
+  const parsed = useMemo(() => readHistoryQuery(new URLSearchParams(location.search)), [location.search]);
+  // Filling in default URL parameters must not discard an in-progress draft.
+  // A change to the applied query still starts a fresh session.
+  const session = parsed.query ? historyKey(parsed.query) : location.search;
+  return <HistorySession key={session} parsed={parsed} {...props} accounts={accounts} tags={tags} tagCache={tagCache}
     {...props.deletion} />;
 }
 
-function HistorySession({ readOnly, gen, refresh, showToast, accounts, tags, tagCache, uncertainDeletes, onUncertainDelete, deleting, setDeleting, deletingRef }: ViewProps & ReturnType<typeof useHistoryDeletion> & {
+function HistorySession({ parsed, readOnly, gen, refresh, showToast, accounts, tags, tagCache, uncertainDeletes, onUncertainDelete, deleting, setDeleting, deletingRef }: ViewProps & ReturnType<typeof useHistoryDeletion> & {
+  parsed: ReturnType<typeof readHistoryQuery>;
   readOnly?: boolean;
   accounts: ReturnType<typeof useQuery<Account[]>>;
   tags: ReturnType<typeof useQuery<string[]>>;
   tagCache: string[];
 }) {
   const location = useLocation(), navigate = useNavigate();
-  const parsed = useMemo(() => readHistoryQuery(new URLSearchParams(location.search)), [location.search]);
   const applied = parsed.query, queryId = applied ? historyKey(applied) : "invalid";
   const restore = useRef(historyReturn(recalledHistory(location.key) ?? location.state?.restore)).current;
   const matchesRestore = !!applied && !!restore.query && historyKey(restore.query) === queryId;
@@ -58,10 +60,12 @@ function HistorySession({ readOnly, gen, refresh, showToast, accounts, tags, tag
   const pending = !!applied && !ready && !error;
   const dirty = !!applied && criteriaKey(draft) !== criteriaKey(applied);
   const tagOptions = [...new Set([...(tags.data ?? tagCache), ...(draft.tag ? [draft.tag] : [])])];
-  const names = useMemo(() => new Map(accounts.data?.map(a => [a.id, a.name])), [accounts.data]);
-  const selectedAccounts = useMemo(() => applied?.accountId ? new Set(applied.accountScope === "direct"
-    ? [Number(applied.accountId)] : withDescendants(accounts.data ?? [], Number(applied.accountId))) : null,
-  [applied?.accountId, applied?.accountScope, accounts.data]);
+  const byId = useMemo(() => new Map(accounts.data?.map(a => [a.id, a])), [accounts.data]);
+  const selectedAccounts = useMemo(() => {
+    const ids = applied?.expenseIds ?? applied?.accountId;
+    return ids ? new Set(ids.split(",").flatMap(id => applied?.accountScope === "direct"
+      ? [Number(id)] : withDescendants(accounts.data ?? [], Number(id)))) : null;
+  }, [applied, accounts.data]);
   const accountOptions = useMemo(() => {
     const path: string[] = [];
     return accountTree(accounts.data ?? []).map(({ account, depth }) => {
@@ -149,7 +153,7 @@ function HistorySession({ readOnly, gen, refresh, showToast, accounts, tags, tag
   const flow = (t: Txn) => {
     const side = (positive: boolean) => t.postings.filter(p => positive ? p.amount.amount > 0 : p.amount.amount < 0)
       .map((p, index) => <Fragment key={index}>{index > 0 && "+"}<AccountHistoryLink pathname={location.pathname} accountId={p.account_id}
-        start={applied!.start} end={applied!.end} tag={applied!.tag} includeChildren={false}>{names.get(p.account_id) ?? `#${p.account_id}`}</AccountHistoryLink></Fragment>);
+        start={applied!.start} end={applied!.end} tag={applied!.tag} includeChildren={false}>{byId.get(p.account_id)?.name ?? `#${p.account_id}`}</AccountHistoryLink></Fragment>);
     return <>{side(false)} → {side(true)}</>;
   };
   const amount = (t: Txn) => {
@@ -173,27 +177,39 @@ function HistorySession({ readOnly, gen, refresh, showToast, accounts, tags, tag
     const multiplier = type === "liability" || type === "income" || type === "equity" ? -1 : 1;
     return t.balance_after?.length ? t.balance_after.map(b => <div key={b.currency}>{fmtMoney(BigInt(b.amount) * BigInt(multiplier), b.currency)}</div>) : "—";
   };
+  function canLinkSalary(t: Txn) {
+    return !readOnly && !t.fx_id && !t.postings.some(p => byId.get(p.account_id)?.is_system)
+      && t.postings.some(p => p.amount.amount > 0 && p.amount.currency === "KRW" && byId.get(p.account_id)?.type === "asset");
+  }
+  const salaryLink = (id?: number) => {
+    const params = new URLSearchParams(location.search);
+    if (id) params.set("transaction_id", String(id));
+    return "/transactions/salaries?" + params;
+  };
   const savedElsewhere = ready && Number.isSafeInteger(location.state?.savedId) && !page.items.some(t => t.id === location.state.savedId);
   const presets: [HistoryPreset, string][] = [["recent", "최근 한 달"], ["this-month", "이번 달"], ["last-month", "지난달"]];
   return <div className="history-page">
     <h1 id="history-title" tabIndex={-1}>거래 내역</h1>
+    {!readOnly && <Link className="history-salary-link" to={salaryLink()}>월별 급여표</Link>}
     {readOnly && <Link to={{ pathname: "/transactions", search: location.search }}>일반 거래 내역에서 정정하기</Link>}
+    {!readOnly && <> · <Link className="history-salary-link" to="/transactions/projects">목돈 프로젝트</Link></>}
     <div className="history-presets" aria-label="빠른 기간 선택">{presets.map(([value, label]) => {
       const dates = historyPreset(value);
-      const samePending = pending && dates.start === applied?.start && dates.end === applied?.end && draft.tag === applied?.tag && draft.accountId === applied?.accountId && draft.accountScope === applied?.accountScope;
+      const samePending = pending && applied && criteriaKey({ ...draft, ...dates, tag: draft.tag }) === criteriaKey(applied);
       return <button type="button" className="btn secondary" key={value} disabled={deleting !== null || samePending}
         aria-pressed={dates.start === draft.start && dates.end === draft.end} onClick={() => apply({ ...draft, ...historyPreset(value), tag: draft.tag })}>{label}</button>;
     })}</div>
     <form className="history-query" onSubmit={e => { e.preventDefault(); if ((!pending || dirty) && !deletingRef.current) apply(draft); }}>
       <div className="history-account-filter">
-        <div className="history-account-choice"><label htmlFor="history-account">계정과목</label><select id="history-account" value={draft.accountId ?? ""} disabled={!accounts.data} onChange={e => {
-          const { accountId: _id, accountScope: _scope, ...rest } = draft;
+        <div className="history-account-choice"><label htmlFor="history-account">계정과목</label><select id="history-account" value={draft.expenseIds ? "calendar" : draft.accountId ?? ""} disabled={!accounts.data} onChange={e => {
+          const { accountId: _id, expenseIds: _expenses, accountScope: _scope, ...rest } = draft;
           setDraft(e.target.value ? { ...rest, accountId: e.target.value, accountScope: "subtree" } : rest); setFormError(undefined);
         }}><option value="">전체 계정</option>
+          {draft.expenseIds && <option value="calendar">지출 달력 선택 분류</option>}
           {draft.accountId && !accountOptions.some(a => a.id === draft.accountId) && <option value={draft.accountId}>계정 #{draft.accountId}</option>}
           {accountOptions.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
         </select></div>
-        <label className="history-account-scope"><input type="checkbox" disabled={!draft.accountId} checked={draft.accountScope !== "direct"} onChange={e => setDraft(d => ({ ...d, accountScope: e.target.checked ? "subtree" : "direct" }))} />하위 계정 포함</label>
+        <label className="history-account-scope"><input type="checkbox" disabled={!draft.accountId && !draft.expenseIds} checked={draft.accountScope !== "direct"} onChange={e => setDraft(d => ({ ...d, accountScope: e.target.checked ? "subtree" : "direct" }))} />하위 계정 포함</label>
       </div>
       <label htmlFor="history-start">시작일<input id="history-start" type="date" required value={draft.start} aria-describedby={formError || parsed.error ? "history-form-error" : undefined} onChange={e => change("start", e.target.value)} /></label>
       <label htmlFor="history-end">종료일<input id="history-end" type="date" required value={draft.end} aria-describedby={formError || parsed.error ? "history-form-error" : undefined} onChange={e => change("end", e.target.value)} /></label>
@@ -218,14 +234,17 @@ function HistorySession({ readOnly, gen, refresh, showToast, accounts, tags, tag
       {ready && <>
         {applied.accountId && <><p className="history-account-applied">현재 계정: {accountLabel(applied.accountId)} · {applied.accountScope === "direct" ? "이 계정만" : "하위 계정 포함"}</p>
           <p className="history-direction-help">선택 계정 기준: <span className="history-inflow">+ 빨간색</span> · <span className="history-outflow">− 파란색</span> · 범위 안 이동은 상계합니다.</p></>}
-        {selectedAccounts && <p className="history-balance-help">거래 후 잔고는 조회 조건 밖의 이전 거래도 포함합니다. 같은 날짜는 거래 번호 순으로 계산합니다.</p>}
+        {applied.expenseIds && <p className="history-account-applied">선택 분류: {applied.expenseIds.split(",").map(accountLabel).join(", ")} · {applied.accountScope === "direct" ? "직접 기록만" : "하위 계정 포함"} · 원거래에서 선택한 비용만 합산합니다.</p>}
+        {applied.accountId && <p className="history-balance-help">거래 후 잔고는 조회 조건 밖의 이전 거래도 포함합니다. 같은 날짜는 거래 번호 순으로 계산합니다.</p>}
         <h2 id="history-result-title" tabIndex={-1}>{page.total ? `전체 ${page.total.toLocaleString("ko-KR")}건 · 최신순` : "0건"}</h2>
         {!page.total ? <div className="history-empty"><span>{applied.accountId ? "선택한 기간·태그·계정과목에 해당하는 거래가 없습니다." : "선택한 기간과 태그에 해당하는 거래가 없습니다."}</span><button className="btn secondary" onClick={() => document.getElementById("history-start")?.focus()}>조회 조건 변경</button></div>
           : <><div className="table-scroll history-scroll" ref={scrollRef} role="region" aria-label="거래 표, 가로 스크롤 가능" tabIndex={0}>
-            <table className="ledger"><thead><tr><th>날짜</th><th>내역</th><th className="num">{selectedAccounts ? "계정 변동액" : "금액"}</th>{selectedAccounts && <th className="num">거래 후 잔고</th>}<th>흐름</th>{!readOnly && <th>작업</th>}</tr></thead><tbody>
+            <table className="ledger"><thead><tr><th>날짜</th><th>내역</th><th className="num">{applied.expenseIds ? "선택 순지출" : selectedAccounts ? "계정 변동액" : "금액"}</th>{applied.accountId && <th className="num">거래 후 잔고</th>}<th>흐름</th>{!readOnly && <th>작업</th>}</tr></thead><tbody>
               {page.items.map(t => <tr key={t.id}><td className="history-date">{t.date}</td><td className="history-description">{t.description || "—"} {t.source_rule_id && <span className="badge auto">자동</span>} {(t.tags ?? []).map(tag => <span className="badge tag" key={tag}>{tag}</span>)}
+                {canLinkSalary(t)
+                  && <> <Link to={salaryLink(t.id)}>급여 연결</Link></>}
                 {t.memo && <details className="transaction-memo"><summary>메모 보기</summary><p>{t.memo}</p></details>}</td>
-                <td className="num history-amount">{amount(t)}</td>{selectedAccounts && <td className="num history-balance">{balanceAfter(t)}</td>}<td className="history-flow">{flow(t)}</td>
+                <td className="num history-amount">{amount(t)}</td>{applied.accountId && <td className="num history-balance">{balanceAfter(t)}</td>}<td className="history-flow">{flow(t)}</td>
                 {!readOnly && <td className="history-actions">{t.fx_id ? <Link to={`/fx?day=${t.date}#fx-${t.fx_id}`}>환전 #{t.fx_id} 보기</Link> : <><button id={`edit-transaction-${t.id}`} className="btn sm secondary" disabled={deleting !== null} onClick={() => edit(t.id)}>수정</button>{" "}<button className="btn sm danger" disabled={deleting !== null || Object.hasOwn(uncertainDeletes, t.id)} onClick={() => void remove(t)}>삭제</button></>}</td>}</tr>)}
             </tbody></table></div>
             <nav className="history-pager" aria-label="거래 페이지"><span>{((page.page - 1) * 100 + 1).toLocaleString("ko-KR")}–{Math.min(page.page * 100, page.total).toLocaleString("ko-KR")} / {page.total.toLocaleString("ko-KR")}건</span>

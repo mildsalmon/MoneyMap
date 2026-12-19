@@ -1,3 +1,5 @@
+import { Link } from "react-router-dom";
+import { ACTUAL_SCENARIO_ID } from "../api/rules";
 import { useEffect, useRef, useState } from "react";
 import { api, accountTree, isPostable, type Account, type Rule, type RuleBody } from "../api";
 import { commaInput, fmtWon, todayIso } from "../format";
@@ -84,7 +86,7 @@ export function RuleForm({
 }
 
 export function Rules({ gen, refresh, showToast }: ViewProps) {
-  const query = useQuery(`actual-rules:${gen}`, signal => Promise.all([api.rules(1, signal), api.accounts(signal)]));
+  const query = useQuery(`actual-rules:${gen}`, signal => Promise.all([api.rules(ACTUAL_SCENARIO_ID, signal), api.accounts(signal)]));
   const rules = query.data?.[0] ?? [];
   const accounts = query.data?.[1] ?? [];
   const [editing, setEditing] = useState<Rule>();
@@ -100,8 +102,9 @@ export function Rules({ gen, refresh, showToast }: ViewProps) {
   const nameOf = (id: number) => accounts.find((a) => a.id === id)?.name ?? `#${id}`;
 
   return (
-    <div>
+    <div className="rules-page">
       <h1>반복 규칙</h1>
+      <Link className="btn secondary" to="/rules/commitments">월별 납부 일정</Link>
       <p style={{ color: "var(--muted)", fontSize: 13, marginBottom: 16 }}>
         월급·월세·카드값처럼 반복되는 거래를 등록하면 실행일에 자동으로 장부에 기록됩니다.
         매월 31일 규칙은 짧은 달에 말일로 당겨집니다.
@@ -115,7 +118,7 @@ export function Rules({ gen, refresh, showToast }: ViewProps) {
         }} />}
       {!editing && <div className="panel rules-workspace" style={{ marginBottom: 20 }}>
         <h2 className="panel-heading">새 규칙</h2>
-        <RuleForm scenarioId={1} accounts={accounts} onSaved={(r) => {
+        <RuleForm scenarioId={ACTUAL_SCENARIO_ID} accounts={accounts} onSaved={(r) => {
           refresh();
           showToast(`규칙 "${r.description || humanSchedule(r.schedule.spec)}" 등록됨 — 다음 실행일부터 자동 기록`);
         }} />

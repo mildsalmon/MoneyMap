@@ -1,0 +1,12 @@
+.auxiliary { max-width: 1100px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.auxiliary .panel { margin-block: 16px; }
+.auxiliary h2 { font-size: 18px; margin-top: 0; }
+.auxiliary .fields { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; margin-block: 14px; }
+.auxiliary label { min-width: 0; max-width: 100%; display: grid; gap: 6px; }
+.auxiliary :is(input, select) { min-width: 0; max-width: 100%; border: 1px solid var(--line-strong); border-radius: 8px; padding: 8px; background: var(--surface); color: var(--ink); font-size: 16px; }
+.auxiliary :is(input,select,a,button) { min-height: 44px; }
+.auxiliary a { display: inline-flex; align-items: center; }
+.auxiliary .totals { display: flex; gap: 12px; flex-wrap: wrap; padding: 12px; background: var(--accent-soft); border-radius: 10px; }
+.auxiliary [role=alert] { color: var(--warning); }
+.auxiliary fieldset { min-inline-size: 0; border: 0; padding: 0; margin: 0; }
+.auxiliary .fields + .fields { padding-top: 12px; border-top: 1px solid var(--line); }

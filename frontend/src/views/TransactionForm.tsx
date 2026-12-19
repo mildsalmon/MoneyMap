@@ -58,6 +58,14 @@ export function TransactionForm({ title, intro, draft, model, change, field, val
   const eligible = (id: number | null) => id !== null && ["expense", "income"].includes(model.byId.get(id)?.type ?? "");
   const select = (side: Side, id: number) => change(d => chooseAccount(d, side, id, eligible(id)));
   const editRow = (id: number, patch: Partial<SplitRow>) => change(d => ({ ...d, revision: d.revision + 1, rows: d.rows.map(r => r.id === id ? { ...r, ...patch } : r) }));
+  const removeRow = (id: number) => {
+    change(d => ({ ...d, revision: d.revision + 1, rows: d.rows.filter(r => r.id !== id) }));
+    if (activeRow === id) setActiveRow(null);
+    requestAnimationFrame(() => {
+      // Only restore focus lost when the delete button was removed.
+      if (document.activeElement === document.body) document.getElementById("split-add")?.focus();
+    });
+  };
   const closePicker = (id: number) => { setActiveRow(null); requestAnimationFrame(() => document.getElementById(`split-account-${id}`)?.focus()); };
   const toggleMode = () => {
     const result = switchMode(draft); setModeError(result.error ?? "");
@@ -111,7 +119,7 @@ export function TransactionForm({ title, intro, draft, model, change, field, val
             <div className="field split-account"><label id={`split-label-${row.id}`}>{index + 1}행 계정</label><button type="button" id={`split-account-${row.id}`} className="btn secondary" aria-labelledby={`split-label-${row.id} split-account-${row.id}`} aria-expanded={activeRow === row.id} aria-controls={activeRow === row.id ? `split-picker-${row.id}` : undefined} onClick={() => setActiveRow(activeRow === row.id ? null : row.id)}>{accountPath(row.account)}</button></div>
             <div className="field"><label htmlFor={`split-side-${row.id}`}>{index + 1}행 차변 또는 대변</label><select id={`split-side-${row.id}`} value={row.debit ? "d" : "c"} onChange={e => editRow(row.id, { debit: e.target.value === "d" })}><option value="d">차변 (+)</option><option value="c">대변 (−)</option></select></div>
             <div className="field"><label htmlFor={`split-amount-${row.id}`}>{index + 1}행 금액</label><input id={`split-amount-${row.id}`} ref={index === 0 ? amountRef : undefined} inputMode="numeric" className="num" value={row.amount} placeholder="0" aria-invalid={!!validation.errors[row.id]} aria-describedby={validation.errors[row.id] ? `split-error-${row.id}` : undefined} onChange={e => editRow(row.id, { amount: amountInput(e.target.value) })} {...composition} /></div>
-            <button type="button" className="btn secondary" aria-label={`${index + 1}행 삭제`} onClick={() => { change(d => ({ ...d, revision: d.revision + 1, rows: d.rows.filter(r => r.id !== row.id) })); if (activeRow === row.id) setActiveRow(null); requestAnimationFrame(() => document.getElementById("split-add")?.focus()); }}>삭제</button>
+            <button type="button" className="btn secondary" aria-label={`${index + 1}행 삭제`} onClick={() => removeRow(row.id)}>삭제</button>
           </div>
           {eligible(row.account) && <CategorySelect catalog={categories} label={`${index + 1}행 생활 분류`}
             value={row.categoryId} change={categoryId => editRow(row.id, { categoryId })} />}

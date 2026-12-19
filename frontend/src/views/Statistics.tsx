@@ -1,6 +1,6 @@
 import { AccountHistoryLink } from "./AccountHistoryLink";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import type { Statistics as StatisticsData } from "../api/statistics";
 import type { ViewProps } from "../App";
@@ -99,6 +99,8 @@ export function Statistics({ gen }: ViewProps) {
   const dirty = !!parsed.query && (draft.start !== start || draft.end !== end);
   const presets: [StatisticsPreset, string][] = [["this-month", "이번 달"], ["last-month", "지난달"], ["this-year", "올해"], ["recent-year", "최근 12개월"]];
   return <div className="statistics-page"><h1>통계</h1>
+    <Link className="allocation-link" to={"/statistics/allocations?month=" + end.slice(0, 7)}>월 배분표</Link>
+    {" · "}<Link className="allocation-link" to={"/statistics/expense-review?" + new URLSearchParams({start,end})}>지출 검토</Link>
     <p className="muted">기록된 원화 장부의 수익·비용과 자산 변화를 확인합니다. 투자손익도 포함한 전체 계정 집계입니다.</p>
     <form className="statistics-query" onSubmit={e => { e.preventDefault(); apply(draft); }} aria-label="통계 조회 조건">
       <div className="filters">{presets.map(([preset, label]) => <button type="button" className="btn secondary" key={preset} onClick={() => apply(statisticsPreset(preset), preset.endsWith("month") ? "month" : undefined)}>{label}</button>)}</div>

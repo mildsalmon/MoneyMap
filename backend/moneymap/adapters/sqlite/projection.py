@@ -21,7 +21,15 @@ class ProjectionInputReader:
     def __init__(self, conn):
         self.conn = conn
 
-    def read(self, sid: int, *, allow_legacy=False) -> ProjectionInputs:
+    def read(
+        self,
+        sid: int,
+        *,
+        allow_legacy=False,
+        cash_as_of: dt.date | None = None,
+        cash_accounts=None,
+        excluded_installments=(),
+    ) -> ProjectionInputs:
         if not self.conn.in_transaction:
             raise RuntimeError("Projection requires a read snapshot")
         repo = ScenarioWriter(self.conn)
@@ -43,17 +51,23 @@ class ProjectionInputReader:
         account_types = tuple((r["id"], r["type"]) for r in accounts)
         cash_ids = tuple(r["id"] for r in accounts if r["include_in_cash"])
         fork = lineage[0].fork_date if lineage else scenario.fork_date
-        balances = SqliteLedgerQueries(self.conn).actual_krw_balances(fork)
+        balances = (
+            {}
+            if cash_as_of
+            else SqliteLedgerQueries(self.conn).actual_krw_balances(fork)
+        )
         rules = ScenarioRuleWriter(self.conn)
         actual = tuple(rules.find_by_scenario(1, krw_only=True))
         forks = {node.id: node.fork_date for node in lineage}
         owned = rules.find_by_scenarios(list(forks), krw_only=True)
-        if len(lineage) > 1:
+        if len(lineage) > 1 or cash_as_of:
             # A historical opening spans several forks. Clip once here so rule
             # expansion and installment bill capacity share the owner's dates.
             eligible = []
             for rule in owned:
-                first = max(rule.start_date, forks[rule.scenario_id] + dt.timedelta(days=1))
+                first = max(
+                    rule.start_date, forks[rule.scenario_id] + dt.timedelta(days=1)
+                )
                 if rule.end_date is None or first <= rule.end_date:
                     eligible.append(rule.model_copy(update={"start_date": first}))
             owned = eligible
@@ -61,7 +75,15 @@ class ProjectionInputReader:
         from .installments import projection_inputs
 
         installment_events, installment_warnings = projection_inputs(
-            self.conn, fork, actual, owned, ancestor_rules=[r for r in owned if r.scenario_id != sid]
+            self.conn,
+            cash_as_of or fork,
+            actual,
+            () if cash_as_of else owned,
+            ancestor_rules=()
+            if cash_as_of
+            else [r for r in owned if r.scenario_id != sid],
+            cash_accounts=cash_accounts,
+            excluded_installments=excluded_installments,
         )
         inputs = ProjectionInputs(
             scenario,
@@ -79,12 +101,18 @@ class ProjectionInputReader:
             revisions["installment_revision"],
             tuple((node.id, node.version) for node in lineage[:-1]),
         )
-        if fork == scenario.fork_date:
+        if cash_as_of or fork == scenario.fork_date:
             return inputs
         # The actual ledger stops at the first fork. Carry only projected postings
         # through the child's closing day, including an installment's scenario offset.
-        for event in expand_events(inputs, fork + dt.timedelta(days=1), scenario.fork_date):
-            postings = event.scenario_postings if event.scenario_postings is not None else event.postings
+        for event in expand_events(
+            inputs, fork + dt.timedelta(days=1), scenario.fork_date
+        ):
+            postings = (
+                event.scenario_postings
+                if event.scenario_postings is not None
+                else event.postings
+            )
             for aid, amount in postings:
                 balances[aid] = balances.get(aid, 0) + amount
         return replace(inputs, start_balances=tuple(balances.items()))

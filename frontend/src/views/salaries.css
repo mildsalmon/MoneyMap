@@ -1,0 +1,13 @@
+.salary { max-width: 860px; overflow-wrap: anywhere; }
+.salary section, .salary article { border-top: 1px solid var(--line); padding: 16px 0; }
+.salary fieldset { margin: 12px 0 0; min-width: 0; padding: 12px; border: 1px solid var(--line); }
+.salary label { display: block; margin-bottom: 12px; }
+.salary input, .salary select { min-width: 0; max-width: 100%; background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong); padding: 8px; border-radius: 4px; font-size: 16px; }
+.salary input, .salary select, .salary .btn { min-height: 44px; }
+.salary-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.salary-item { display: grid; grid-template-columns: auto 2fr 1fr auto; gap: 8px; margin-bottom: 12px; }
+.salary .num { white-space: nowrap; }
+@media (max-width: 600px) {
+  .salary a { display: inline-flex; align-items: center; min-height: 44px; }
+  .salary-item { grid-template-columns: 1fr 1fr; }
+}

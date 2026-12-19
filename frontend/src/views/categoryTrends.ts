@@ -10,8 +10,8 @@ export function offsetMonth(month: string, offset: number) {
   return date.toISOString().slice(0, 7);
 }
 
-export function monthEnd(month: string, today: string) {
-  if (month === today.slice(0, 7)) return today;
+export function monthEnd(month: string, today?: string) {
+  if (month === today?.slice(0, 7)) return today;
   const date = new Date(month + "-01T00:00:00Z");
   date.setUTCMonth(date.getUTCMonth() + 1, 0);
   return date.toISOString().slice(0, 10);

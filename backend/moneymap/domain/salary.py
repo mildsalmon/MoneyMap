@@ -1,0 +1,59 @@
+"""One statement per explicitly linked deposit. Money travels as minor-unit strings."""
+from collections import defaultdict
+from datetime import date, timedelta
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from .money import PositiveMinor
+
+
+def composition(items, actual: int | None) -> dict:
+    # Only stored items are int64. Derived amounts remain exact Python integers.
+    earnings = sum(i["amount"] for i in items if i["kind"] == "earning")
+    deductions = sum(i["amount"] for i in items if i["kind"] == "deduction")
+    net = earnings - deductions
+    return dict(earnings=str(earnings), deductions=str(deductions), net=str(net),
+                difference=None if actual is None else str(actual - net))
+
+
+def monthly(rows, axis: str) -> list[dict]:
+    totals = defaultdict(int)
+    for row in rows:
+        if row["actual"] is not None:
+            month = row[axis]
+            totals[month] += int(row["actual"])
+    result = []
+    for month, amount in sorted(totals.items(), reverse=True):
+        first = date.fromisoformat(month + "-01")
+        previous = (first - timedelta(days=1)).isoformat()[:7] if first > date.min else None
+        delta = str(amount - totals[previous]) if previous in totals else None
+        result.append(dict(month=month, actual=str(amount), delta=delta))
+    return result
+
+
+class SalaryItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=100)
+    kind: Literal["earning", "deduction"]
+    amount: PositiveMinor
+
+
+class SalaryCommand(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: int | None = Field(default=None, strict=True, gt=0, lt=2**53)
+    request_id: UUID
+    version: int = Field(strict=True, ge=0, lt=2**53)
+    transaction_id: int = Field(strict=True, gt=0, lt=2**53)
+    posting_id: int = Field(strict=True, gt=0, lt=2**53)
+    transaction_version: str = Field(pattern=r"^[0-9a-f]{32}$")
+    currency: Literal["KRW"]
+    pay_month: str = Field(pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")
+    items: list[SalaryItem] = Field(min_length=1, max_length=100)
+
+    @field_validator("pay_month")
+    @classmethod
+    def valid_month(cls, value):
+        date.fromisoformat(value + "-01")
+        return value

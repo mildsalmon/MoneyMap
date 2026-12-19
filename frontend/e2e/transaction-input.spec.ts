@@ -165,6 +165,30 @@ test("split conversion keeps draft, prevents partial-row saves, and picker retur
   await page.getByRole("button",{name:"기본 입력으로",exact:true}).click();await expect(amount(page)).toHaveValue("100");await expect(memo(page)).toHaveValue("분할 메모");
 });
 
+test("분할 행 삭제 후 직접 이동한 입력 칸에서 Enter를 눌러도 빈 행이 다시 생기지 않는다", async ({ page }) => {
+  await start(page);
+  await selectPair(page);
+  await amount(page).fill("100");
+  await page.getByRole("button", { name: "분할 입력", exact: true }).click();
+  const add = page.getByRole("button", { name: "+ 행 추가", exact: true });
+  const remove = page.getByRole("button", { name: "3행 삭제", exact: true });
+  await add.click();
+  await remove.click();
+  await expect(add).toBeFocused();
+  await add.click();
+  // Move focus before the next frame, exactly when delayed focus can steal Enter.
+  await remove.evaluate(async button => {
+    button.click();
+    document.getElementById("transaction-item")!.focus();
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+  });
+  await expect(item(page)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(remove).toHaveCount(0);
+  await page.getByRole("button", { name: "기본 입력으로", exact: true }).click();
+  await expect(amount(page)).toHaveValue("100");
+});
+
 test("explicit debt fill ignores a late result after amount edit",async({page})=>{
   await start(page);let held:Route|undefined;await page.route("**/api/balances?*",r=>{held=r;});
   await group(page).getByRole("radio",{name:/카드$/}).check();await group(page,"대변").getByRole("radio",{name:/현금$/}).check();await expect(amount(page)).toHaveValue("");

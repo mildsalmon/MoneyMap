@@ -1,0 +1,15 @@
+.compound .cp-plans, .compound .cp-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-block: 12px;
+}
+.compound fieldset { margin: 0; min-width: 0; }
+.compound legend { font-size: 16px; font-weight: 700; }
+.compound .field :is(input, select) { min-width: 0; width: 100%; }
+.compound .cp-check { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.compound .scenario-controls { margin-bottom: 0; }
+.compound [role=alert] { color: var(--danger); }
+.compound .panel { margin-top: 16px; }
+@media (max-width: 940px) { .compound .cp-plans { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 420px) { .compound .cp-pair { grid-template-columns: minmax(0, 1fr); } }

@@ -24,6 +24,7 @@ from moneymap.domain.projection import ProjectionEvent
 from moneymap.domain.services import validate_postable_accounts
 from .account_history import posting_accounts_on
 from .accounts import SqliteAccountRepository
+from .commitment_capacity import check_withdrawal
 from .common import _account_write
 from .transactions import _insert_txn
 
@@ -273,11 +274,13 @@ def uncovered_plans(plans, rules):
     return uncovered
 
 
-def list_plans(conn):
+def list_plans(conn, as_of=None):
     from .rules import ScenarioRuleWriter
 
     rules = ScenarioRuleWriter(conn).find_by_scenario(1)
-    plans = read_plans(conn)
+    plans = read_plans(conn, as_of)
+    if as_of is not None:
+        plans = [plan for plan in plans if plan["purchase_date"] <= as_of.isoformat()]
     uncovered = uncovered_plans(plans, rules)
     for p in plans:
         candidates, signature = rule_context(p, rules, p["installments"])
@@ -290,14 +293,12 @@ def list_plans(conn):
             p["projection_mode"] == "pending" or signature != p["rule_signature"]
         )
         if p["id"] in uncovered or (
-            p["projection_mode"] == "included"
-            and not candidates
-            and p["unpaid_total"]
+            p["projection_mode"] == "included" and not candidates and p["unpaid_total"]
         ):
             p["needs_projection_decision"] = True
     return {
         "revision": revision(conn),
-        "as_of": now().date().isoformat(),
+        "as_of": (as_of or now().date()).isoformat(),
         "plans": plans,
     }
 
@@ -452,6 +453,7 @@ def allocate(conn, command):
             touched.add(allocation.installment_id)
         for row_id in touched:
             validate_row_history(conn, row_id)
+        check_withdrawal(conn, command.transaction_id)
         return {"transaction_id": command.transaction_id}
 
     return mutate(conn, command, "allocate", command.transaction_id, apply)
@@ -545,7 +547,16 @@ def _covered_payment(postings, rules, capacity, due, plan, remaining):
     return (*postings, (cash, covered), (card, -covered)) if covered else postings
 
 
-def projection_inputs(conn, fork, rules, scenario_rules=(), *, ancestor_rules=()):
+def projection_inputs(
+    conn,
+    fork,
+    rules,
+    scenario_rules=(),
+    *,
+    ancestor_rules=(),
+    cash_accounts=None,
+    excluded_installments=(),
+):
     events, warnings = [], []
     scenario_capacity = {}
     ancestor_capacity = {}
@@ -553,8 +564,17 @@ def projection_inputs(conn, fork, rules, scenario_rules=(), *, ancestor_rules=()
     plans = [
         p for p in read_plans(conn, fork) if p["purchase_date"] <= fork.isoformat()
     ]
+    if cash_accounts is not None:
+        for plan in plans:
+            plan["installments"] = [
+                row
+                for row in plan["installments"]
+                if row["id"] not in excluded_installments
+            ]
     uncovered = uncovered_plans(plans, rules)
     for p in plans:
+        if cash_accounts is not None and p["cash_account_id"] not in cash_accounts:
+            continue
         rows = p["installments"]
         candidates, signature = rule_context(p, rules, rows)
         undecided = bool(candidates) and (
@@ -564,19 +584,25 @@ def projection_inputs(conn, fork, rules, scenario_rules=(), *, ancestor_rules=()
             p["projection_mode"] == "included" and not candidates
         ):
             undecided = True
-        if undecided and p["unpaid_total"]:
+        if undecided and any(row["unpaid_total"] for row in rows):
             warnings.append(
                 f"{p['description']}: 카드값 반복 규칙과 중복 여부를 확인해야 합니다. 할부 예정액은 전망에서 보류했습니다."
             )
         for row in rows:
             if row["unknown_cost"]:
-                warnings.append(f"{p['description']} {row['number']}회차: 미확인 이자·수수료는 전망에서 빠져 있습니다.")
+                warnings.append(
+                    f"{p['description']} {row['number']}회차: 미확인 이자·수수료는 전망에서 빠져 있습니다."
+                )
             remaining = row["unpaid_total"]
             if not remaining:
                 continue
-            if row["due_date"] <= fork.isoformat():
+            if row["due_date"] < fork.isoformat() or (
+                cash_accounts is None and row["due_date"] == fork.isoformat()
+            ):
                 warnings.append(
                     f"{p['description']} {row['number']}회차: 납부 확인 또는 예정일 조정이 필요합니다. 현금 전망에 미확인 금액이 빠져 있습니다."
+                    if cash_accounts is None
+                    else f"{row['due_date']} · {p['description']} {row['number']}회차: 지난 미납 할부 {remaining:,}원을 잔액에서 제외했습니다."
                 )
                 continue
             if undecided:
@@ -585,18 +611,32 @@ def projection_inputs(conn, fork, rules, scenario_rules=(), *, ancestor_rules=()
             # unbooked costs from that card repayment to their expense accounts.
             postings = []
             if p["projection_mode"] != "included":
-                postings.extend([(p["cash_account_id"], -remaining), (p["card_account_id"], remaining)])
+                postings.extend(
+                    [
+                        (p["cash_account_id"], -remaining),
+                        (p["card_account_id"], remaining),
+                    ]
+                )
             for component in ("interest", "fee"):
                 value = row[f"unbooked_{component}"]
                 if value:
-                    postings.extend([(p["card_account_id"], -value), (p[f"{component}_account_id"], value)])
+                    postings.extend(
+                        [
+                            (p["card_account_id"], -value),
+                            (p[f"{component}_account_id"], value),
+                        ]
+                    )
             if not postings:
                 continue
             due = dt.date.fromisoformat(row["due_date"])
             # Both curves include the parent's rules. The child may cover more
             # of this bill, so allocate capacity independently on each curve.
-            baseline = _covered_payment(tuple(postings), ancestor_rules, ancestor_capacity, due, p, remaining)
-            candidate = _covered_payment(tuple(postings), scenario_rules, scenario_capacity, due, p, remaining)
+            baseline = _covered_payment(
+                tuple(postings), ancestor_rules, ancestor_capacity, due, p, remaining
+            )
+            candidate = _covered_payment(
+                tuple(postings), scenario_rules, scenario_capacity, due, p, remaining
+            )
             events.append(
                 ProjectionEvent(
                     due,
