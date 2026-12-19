@@ -6,5 +6,5 @@
 .fx-ledger article { padding-block: .75rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .fx-ledger article p { margin-block: .45rem; }
 .fx-ledger .reconcile-actions { flex-wrap: wrap; }
-.fx-ledger .holiday { display:flex; align-items:center; gap:6px; }
-.fx-ledger .holiday input { width:22px; }
+.fx-ledger :is(.holiday, .unlink) { display:flex; align-items:center; gap:6px; }
+.fx-ledger :is(.holiday, .unlink) input { flex: none; width:22px; }

@@ -106,12 +106,14 @@ export function CashPicker({
   entry,
   day,
   inflow,
+  hadLink,
   select,
   gen,
 }: {
   entry: Entry;
   day: string;
   inflow: boolean;
+  hadLink: boolean;
   select: (v: LinkKey | null) => void;
   gen: number;
 }) {
@@ -150,6 +152,12 @@ export function CashPicker({
           ))}
         </select>
       </label>
+      {hadLink && !entry.link && (
+        <label className="unlink" key={entry.id}>
+          <input type="checkbox" required />
+          기존 분개 연결 해제 (유지하려면 분개를 다시 선택하세요)
+        </label>
+      )}
       {options.error && (
         <p role="alert">
           {options.error}{" "}
@@ -181,7 +189,13 @@ export function useStatement<T extends Entry>(path: string, blank: () => T, gen:
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  function replace(next: T) {
+  const [hadLink, setHadLink] = useState(false);
+  function replace(next: T, original?: RecordFields) {
+    // Keep the original evidence flag even when the posting is stale or the report reloads.
+    setHadLink(original?.posting_id != null);
+    change(next);
+  }
+  function change(next: T) {
     setDraft(next);
     setRequest(crypto.randomUUID());
     setError("");
@@ -215,11 +229,12 @@ export function useStatement<T extends Entry>(path: string, blank: () => T, gen:
   }
   return {
     draft,
+    hadLink,
     replace,
     busy,
     error,
     submit,
     key: gen + "/" + revision,
-    update: (patch: Partial<T>) => replace({ ...draft, ...patch }),
+    update: (patch: Partial<T>) => change({ ...draft, ...patch }),
   };
 }

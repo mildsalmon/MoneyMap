@@ -61,7 +61,7 @@ export function ExpenseCalendar({ month, ids, subtree, total, gen, weekStart, ch
     {query.error ? <p role="alert">지출 달력을 불러오지 못했습니다. <button onClick={query.reload}>다시 시도</button></p>
       : !result ? <p role="status">지출 달력을 불러오는 중…</p> : <>
         <strong role="status">일별 합계 {fmtWon(result.sum)} · 월간 표 {fmtWon(total)} · {result.sum === total ? "일치" : "불일치"}</strong>
-        <p className="muted">날짜를 누르면 원거래를 볼 수 있습니다. — 기록 없음 · ₩0 지출과 환불 상계</p>
+        <p className="muted">날짜를 누르면 원거래를 볼 수 있습니다. 단위는 원이며, 기록이 없으면 —, 지출과 환불이 같으면 0으로 표시합니다.</p>
         {result.days.some(day => day.partial_split) && <p>* 분할 거래(일부 분류만 합산)</p>}
         <div className="expense-grid">
           {Array.from(weekdays, name => <b key={name}>{name}</b>)}
@@ -72,11 +72,20 @@ export function ExpenseCalendar({ month, ids, subtree, total, gen, weekStart, ch
               <span className="sr-only">{day.date} 기록 없음</span><span aria-hidden>{number}</span>—
             </div>;
             const amount = fmtWon(day.amount);
+            const [sign, value] = amount.split("₩");
+            const groups = value.split(",");
             const label = `${day.date} ${amount} · ${day.transaction_count}건${day.partial_split ? " 분할 거래(일부 분류만 합산)" : ""}`;
             const search = historySearch({ start: day.date, end: day.date, expenseIds,
               accountScope: subtree ? "subtree" : "direct", page: 1, tag: "" });
             return <Link key={day.date} style={style} aria-label={label} to={`/money-flow/history${search}`}>
-              <b>{number}{day.partial_split && "*"}</b><span>{amount}</span>{day.transaction_count}건
+              <b>{number}{day.partial_split && "*"}</b>
+              <span className="day-amount">
+                {groups.map((group, i) => <span key={i}>
+                  {i === 0 && <>{sign}<span className="day-currency">₩</span></>}
+                  {group}{i + 1 < groups.length && ","}
+                </span>)}
+              </span>
+              {day.transaction_count}건
             </Link>;
           })}
         </div>

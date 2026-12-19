@@ -61,15 +61,24 @@ export function CashMonth({ gen }: { gen: number }) {
   }
   const criteria = filters(month, asOf, selected);
   criteria.delete("payoff");
-  const query = useQuery(`cash:${id}:${criteria}:${gen}`, signal => loadCashMonth(Number(id), criteria, signal));
+  // The payoff form needs the accounts at the close. Its return month must
+  // not unmount the form, invalidate the chosen sources or refetch the loan.
+  const report = new URLSearchParams(criteria);
+  if (payoff) report.set("month", asOf.slice(0, 7));
+  const comparison = new URLSearchParams(params);
+  comparison.delete("month");
+  const query = useQuery(`cash:${id}:${report}:${gen}`, signal => loadCashMonth(Number(id), report, signal));
   const data = query.data;
   return <section className="cash-month">
     <Link to={`/scenarios/${id}`}>시나리오 개요</Link>
     <h1>월간 현금표</h1>
     <Link to={`?${criteria}${payoff ? "" : "&payoff=1"}`}>{payoff ? "월간 현금표로 돌아가기" : "추가 상환 비교"}</Link>
     <div className="cash-filters">
-      <label>조회 월<input type="month" value={month} onChange={event =>
-        setParams(filters(event.target.value, asOf, selected), { replace: true })} /></label>
+      <label>조회 월<input type="month" value={month} onChange={event => {
+        const next = new URLSearchParams(payoff ? params : criteria);
+        next.set("month", event.target.value);
+        setParams(next, { replace: true });
+      }} /></label>
       <label>마감 기준일<input type="date" value={asOf} onChange={event =>
         setParams(filters(month, event.target.value, selected), { replace: true })} /></label>
     </div>
@@ -87,7 +96,7 @@ export function CashMonth({ gen }: { gen: number }) {
           {!data.accounts.length && <Link to="/accounts">계정 설정</Link>}
         </fieldset>
         {!data.baseline || !data.scenario ? <p>현금 계정을 선택하세요.</p> : payoff ?
-          <Payoff key={`${id}:${params}:${gen}`} sid={Number(id)} criteria={criteria} scenario={data.scenario_name} /> : <>
+          <Payoff key={`${id}:${comparison}:${gen}`} sid={Number(id)} criteria={criteria} scenario={data.scenario_name} /> : <>
           <p>월초 잔액은 전월 말 마감액입니다. 기준일 이후에는 각 안의 예상 잔액을 이월합니다. 부족은 일 마감 잔액으로 판단합니다.</p>
           <div className="cash-totals">
             <Totals label="기준안" name={data.baseline_name} opening={data.opening_balance} summary={data.baseline} />

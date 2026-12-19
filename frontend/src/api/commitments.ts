@@ -8,7 +8,7 @@ export type Details = {
   account_id?: number | null; category_id?: number | null; version: number;
 };
 export type Commitment = Details & {
-  id: number; display_due: string; display_settlement: string | null; overdue: boolean;
+  id: number; source_kind: "manual" | Source["kind"]; display_due: string; display_settlement: string | null; overdue: boolean;
   unpaid_remaining: string; unsettled_remaining: string; allocations: Allocation[];
 };
 type Source = {

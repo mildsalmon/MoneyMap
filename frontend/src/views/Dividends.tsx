@@ -41,11 +41,11 @@ const blank = (): Dividend => ({
 
 export function Dividends({ gen }: { gen: number }) {
   const path = "/fx/dividends";
-  const { draft, update, replace, busy, error, submit, key } = useStatement(path, blank, gen);
+  const { draft, hadLink, update, replace, busy, error, submit, key } = useStatement(path, blank, gen);
   const report = useQuery(key, (signal) => req<Report>(path, { signal }));
   function edit(row: Row) {
     const { account_id, symbol, currency, id, version, day, gross, tax, fee } = row;
-    replace({ account_id, symbol, currency, id, version, day, gross, tax, fee, link: linked(row) });
+    replace({ account_id, symbol, currency, id, version, day, gross, tax, fee, link: linked(row) }, row);
     document.getElementById("dividend")?.focus();
   }
   return (
@@ -101,7 +101,7 @@ export function Dividends({ gen }: { gen: number }) {
               />
             </label>
           ))}
-          <CashPicker entry={draft} day={draft.day} inflow select={(link) => update({ link })} gen={gen} />
+          <CashPicker entry={draft} hadLink={hadLink} day={draft.day} inflow select={(link) => update({ link })} gen={gen} />
         </fieldset>
         {error && <p role="alert">{error}</p>}
         <div className="reconcile-actions">

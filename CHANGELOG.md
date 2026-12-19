@@ -4,6 +4,11 @@ All notable changes to MoneyMap are documented in this file.
 
 ## Unreleased
 
+- Open **월 배분표** from **월별 급여표** for the month the pay reached your account, even when you earned it in a different month.
+- Open **월별 납부 일정** from **할부 관리**. For a manual schedule, choose a payment date and withdrawal account to include the expected outflow in **월간 현금표**. Reloading the schedule keeps the selected month.
+- On a phone, **분개 연결** brings the loan editor into view, and the expense calendar keeps refund signs with the amount. In **추가 상환 비교**, you can change **조회 월** without clearing your inputs or results.
+- Correct a trade’s time on the same day without losing its settlement date or linked posting. Removing an existing posting link from a trade or dividend now requires confirmation.
+
 - Use **분류별 추이** and **전년 동월 비교** in **자금 흐름** to compare monthly income or expenses by account. Switch between amounts and transaction counts, overlay a three-month moving average, and open the underlying transactions in read-only history.
 
 - Explore **자금 흐름** at `/money-flow`. Compare income and expenses by year or month, expand account groups, and try excluding taxes or counting salary alone. The Sankey shows the difference without assuming where it was saved or borrowed.

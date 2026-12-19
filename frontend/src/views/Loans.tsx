@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useBlocker, useSearchParams } from 'react-router-dom';
 import { ApiError, req } from '../api/core';
 import { kinds, loadLoans, type Account, type Entry, type Loan, type Posting, type Report } from '../api/loans';
@@ -157,6 +157,16 @@ export function Loans({ gen }: { gen: number }) {
   const inFlight = useRef(false);
   useBlocker(() => inFlight.current);
   const [message, setMessage] = useState('');
+  const editor = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Edit buttons may be several screens below the form on a phone.
+    if (!draft?.action || !editor.current) return;
+    editor.current.focus({ preventScroll: true });
+    editor.current.scrollIntoView({ block: 'start' });
+  }, [draft?.action]);
+  useEffect(() => {
+    if (message) editor.current?.scrollIntoView({ block: 'start' });
+  }, [message]);
   const loan = data?.loans.find(row => draft ? row.id === draft.id : params.has('id')
     ? row.id === Number(params.get('id')) : row.account_id === Number(params.get('account')));
   const account = data?.accounts.find(row => row.id === loan?.account_id);
@@ -227,11 +237,13 @@ export function Loans({ gen }: { gen: number }) {
       <button className="btn primary" disabled={locked || !data} onClick={() => edit('contract')}>새 계약</button>
     </div>
     {error && <p role="alert">{error} <button onClick={reload}>다시 조회</button></p>}
-    {message && <p role="alert">{message}</p>}
-    {pending && !saving && <p>저장 여부가 확인되지 않은 요청이 있습니다. <button className="btn secondary" onClick={() => save(pending)}>같은 요청으로 다시 확인</button></p>}
-    {draft && data && (draft.id && !loan ? <p role="alert">계약을 찾을 수 없습니다. <button onClick={() => setDraft(undefined)}>편집 닫기</button></p> :
-      <LoanEditor draft={draft} setDraft={value => { setDraft(value); setMessage(''); }} loan={loan} data={data} saving={saving || !!pending}
-        save={change => save({ request_id: crypto.randomUUID(), id: loan?.id, version: loan?.version ?? 0, change })} />)}
+    <div ref={editor} tabIndex={-1}>
+      {message && <p role="alert">{message}</p>}
+      {pending && !saving && <p>저장 여부가 확인되지 않은 요청이 있습니다. <button className="btn secondary" onClick={() => save(pending)}>같은 요청으로 다시 확인</button></p>}
+      {draft && data && (draft.id && !loan ? <p role="alert">계약을 찾을 수 없습니다. <button onClick={() => setDraft(undefined)}>편집 닫기</button></p> :
+        <LoanEditor draft={draft} setDraft={value => { setDraft(value); setMessage(''); }} loan={loan} data={data} saving={saving || !!pending}
+          save={change => save({ request_id: crypto.randomUUID(), id: loan?.id, version: loan?.version ?? 0, change })} />)}
+    </div>
     {loan && <>
       <article className="panel">
         <h2>{loan.name}</h2>
