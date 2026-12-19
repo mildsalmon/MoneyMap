@@ -45,6 +45,9 @@ export function Commitments({ gen }: { gen: number }) {
   useBlocker(({ currentLocation, nextLocation }) => saving && currentLocation.pathname !== nextLocation.pathname);
   const accounts = useQuery("commitment-accounts:" + gen, signal => api.accounts(signal));
   const model = useMemo(() => accountPickerModel(accounts.data ?? []), [accounts.data]);
+  function accountName(id?: number | null) {
+    return id ? model.paths.get(id) ?? `계정 #${id}` : "미정";
+  }
   const banks = [...model.available].filter(id => {
     const account = model.byId.get(id);
     return account?.type === "asset" && account.currency === "KRW";
@@ -118,6 +121,7 @@ export function Commitments({ gen }: { gen: number }) {
         }
         query.reload();
         picker.reload();
+        accounts.reload();
       }
     } finally {
       setSaving(false);
@@ -166,7 +170,7 @@ export function Commitments({ gen }: { gen: number }) {
           e.preventDefault(); void save({ ...draft, id, version: row?.version ?? 0 }, "details");
         }}>
           <h2>{row ? "일정 수정" : "단발 일정 추가"}</h2>
-          {stale && <p role="alert">최신본 v{row.version} · {row.title} · {won(row.amount)} · 마감 {row.due_date} · {row.settlement_date ?? "결제일 미정"}</p>}
+          {stale && <p role="alert">최신본 v{row.version} · {row.title} · {won(row.amount)} · 마감 {row.due_date} · {row.settlement_date ?? "결제일 미정"} · 출금 계정 {accountName(row.account_id)}</p>}
           <div className="cm-fields">
             <label>제목<input required maxLength={160} value={draft.title} onChange={e => edit({ title: e.target.value })}/></label>
             <label>예정 금액<input inputMode="numeric" required pattern="[0-9]+" value={draft.amount} onChange={e => edit({ amount: e.target.value })}/></label>
@@ -177,7 +181,7 @@ export function Commitments({ gen }: { gen: number }) {
                 onChange={e => edit({ account_id: Number(e.target.value) || null })}>
                 <option value="">미정</option>
                 {draft.account_id && !banks.includes(draft.account_id) &&
-                  <option disabled value={draft.account_id}>{model.paths.get(draft.account_id) ?? `계정 #${draft.account_id}`} (기존)</option>}
+                  <option disabled value={draft.account_id}>{accountName(draft.account_id)} (기존)</option>}
                 {banks.map(id => <option key={id} value={id}>{model.paths.get(id)}</option>)}
               </select>
             </label>}

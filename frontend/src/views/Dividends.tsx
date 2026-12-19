@@ -101,7 +101,7 @@ export function Dividends({ gen }: { gen: number }) {
               />
             </label>
           ))}
-          <CashPicker entry={draft} hadLink={hadLink} day={draft.day} inflow select={(link) => update({ link })} gen={gen} />
+          <CashPicker entry={draft} hadLink={hadLink} day={draft.day} inflow select={(link) => update({ link })} reportKey={key} />
         </fieldset>
         {error && <p role="alert">{error}</p>}
         <div className="reconcile-actions">

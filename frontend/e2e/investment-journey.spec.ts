@@ -9,17 +9,19 @@ async function portfolio(request: APIRequestContext, base: string) {
   };
   const fund = await create("/accounts", { name: "연금 투자", type: "asset" });
   const income = await create("/accounts", { name: "투자 수입", type: "income" });
+  let saleId = 0;
   for (const [date, description, amount] of [
     ["2026-02-04", "매도 대금 정산", 1500],
     ["2026-02-10", "펀드 배당 입금", 75],
   ] as const) {
-    await create("/transactions", {
+    const transactionId = await create("/transactions", {
       date, description,
       postings: [{ account_id: fund, amount }, { account_id: income, amount: -amount }],
     });
+    if (description === "매도 대금 정산") saleId = transactionId;
   }
   const ledger = async () => (await request.get(base + "/transactions")).json();
-  return { id: String(fund), ledger, before: await ledger() };
+  return { id: String(fund), saleId, ledger, before: await ledger() };
 }
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
@@ -129,13 +131,25 @@ test.describe("투자 명세 대조", () => {
   });
 });
 
+test.use({ locale: "en-US" });
+
 test("체결 시각만 정정해도 결제일과 분개가 유지되고 평가·순자산에 매도 원금이 섞이지 않는다", async ({ page, request, ledgerApi }, info) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   const { id, ledger, before } = await portfolio(request, ledgerApi);
   await page.goto("/");
   const sale = await trades(page, id);
   await sale.getByRole("button", { name: "체결 수정" }).click();
-  await page.getByLabel("체결 시각").fill("2026-02-02T11:31");
+  // The native month/day/year/hour/minute control emits "" while the minute is blank.
+  const time = page.getByLabel("체결 시각");
+  await time.focus();
+  for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Backspace");
+  await expect(time).toHaveValue("");
+  await page.keyboard.press("3");
+  await page.keyboard.press("1");
+  await expect(time).toHaveValue("2026-02-02T11:31");
+  await expect(page.getByLabel("현금 결제일")).toHaveValue("2026-02-04");
+  await expect(page.getByLabel("기존 분개 연결 해제")).toHaveCount(0);
   await button(page, "체결 저장").click();
   await expect(sale).toContainText("11:31");
   await page.reload();
@@ -204,4 +218,33 @@ test("체결 시각만 정정해도 결제일과 분개가 유지되고 평가·
   await page.reload();
   await expect(sale).toContainText("미연결");
   expect(await ledger()).toEqual(before);
+});
+
+test("체결 수정 중 원거래가 바뀌면 최신 분개로 다시 연결해 저장한다", async ({ page, request, ledgerApi }) => {
+  const { id, saleId } = await portfolio(request, ledgerApi);
+  await page.goto("/");
+  const sale = await trades(page, id);
+  await sale.getByRole("button", { name: "체결 수정" }).click();
+  const picker = page.getByLabel("입금 분개");
+  await expect(picker).toContainText("매도 대금 정산");
+  const posting = await picker.inputValue();
+  const path = ledgerApi + "/transactions/" + saleId;
+  const tx = await (await request.get(path)).json();
+  const corrected = await request.put(path, { data: {
+    date: tx.date, memo: tx.memo, tags: tx.tags, description: "정정된 매도 정산",
+    expected_version: tx.version, request_id: crypto.randomUUID(),
+    postings: tx.postings.map(({ posting_id, account_id, amount }: Record<string, number>) =>
+      ({ posting_id, account_id, amount })),
+  }});
+  expect(corrected.ok()).toBeTruthy();
+  const conflict = page.waitForResponse(r => r.url().endsWith("/api/fx/fills") && r.request().method() === "POST");
+  await button(page, "체결 저장").click();
+  expect((await conflict).status()).toBe(409);
+  await expect(picker).toContainText("정정된 매도 정산");
+  await expect(picker).toHaveValue("");
+  await picker.selectOption(posting);
+  await button(page, "체결 저장").click();
+  await expect(sale).toContainText("정정된 매도 정산 ₩1,500");
+  await page.reload();
+  await expect(sale).toContainText("정정된 매도 정산 ₩1,500");
 });

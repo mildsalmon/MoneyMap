@@ -1,5 +1,5 @@
 import { emptyLedgerTest as test } from "./withLedger";
-import { expect } from "./test";
+import { blockExternalStyles, expect } from "./test";
 
 test("납부한 카드 고정비는 소비에 한 번, 아직 안 나간 금액만 통장 전망에 남는다", async ({ page, ledgerApi, request }) => {
   const failures: string[] = [];
@@ -106,4 +106,37 @@ test("납부한 카드 고정비는 소비에 한 번, 아직 안 나간 금액�
   await cash.scrollIntoViewIfNeeded();
   await page.screenshot({ path: test.info().outputPath("39-cash.png") });
   expect(failures).toEqual([]);
+});
+
+test("두 탭에서 납부 통장을 바꿔도 최신 통장과 내 초안을 구별할 수 있다", async ({ page, ledgerApi, request }) => {
+  for (const name of ["생활비", "공과금"]) {
+    const account = await request.post(ledgerApi + "/accounts", { data: { type: "asset", name } });
+    expect(account.ok()).toBeTruthy();
+  }
+  await page.goto("/rules/commitments?month=2025-03");
+  await page.getByLabel("제목").fill("전기료");
+  await page.getByLabel("예정 금액").fill("15000");
+  await page.getByRole("button", { name: "일정 저장" }).click();
+  const bill = page.getByRole("button", { name: "전기료" });
+  await expect(bill).toHaveAttribute("aria-pressed", "true");
+  const mine = page.getByRole("combobox", { name: "출금 계정" });
+  await mine.selectOption({ label: "자산 > 생활비" });
+
+  const other = await page.context().newPage();
+  await blockExternalStyles(other);
+  await other.goto(page.url());
+  await other.getByRole("button", { name: "전기료" }).click();
+  await other.getByRole("combobox", { name: "출금 계정" }).selectOption({ label: "자산 > 공과금" });
+  await other.getByRole("button", { name: "일정 저장" }).click();
+  await expect(other.getByText("저장했습니다.", { exact: true })).toBeVisible();
+  await other.close();
+
+  await page.getByRole("button", { name: "일정 저장" }).click();
+  await expect(page.getByRole("alert")).toContainText("출금 계정 자산 > 공과금");
+  await expect(mine.locator("option:checked")).toHaveText("자산 > 생활비");
+  await page.getByRole("button", { name: "최신 버전에 초안 저장" }).click();
+  await expect(page.getByText("저장했습니다.", { exact: true })).toBeVisible();
+  await page.reload();
+  await bill.click();
+  await expect(mine.locator("option:checked")).toHaveText("자산 > 생활비");
 });
