@@ -7,6 +7,7 @@ import { NetWorth } from "./views/NetWorth";
 import { Dashboard } from "./views/Dashboard";
 import { MoneyFlow } from "./views/MoneyFlow";
 import { Allocations } from "./views/Allocations";
+import { ExpenseReview } from "./views/ExpenseReview";
 import { Statistics } from "./views/Statistics";
 import { TxnInput } from "./views/TxnInput";
 import { TxnEdit } from "./views/TxnEdit";
@@ -187,6 +188,7 @@ export function App() {
           <Route path="/net-worth" element={<NetWorth gen={gen} />} />
           <Route path="/" element={<Dashboard {...viewProps} />} />
           <Route path="/money-flow" element={<MoneyFlow gen={gen} />} />
+          <Route path="/statistics/expense-review" element={<ExpenseReview />} />
           <Route path="/statistics/allocations" element={<Allocations gen={gen} />} />
           <Route path="/salaries" element={<Salaries gen={gen} />} />
           <Route path="/statistics" element={<Statistics {...viewProps} />} />

@@ -84,7 +84,7 @@ def _allocate(conn, command: Allocation):
     if command.replace_id:
         updated = conn.execute(
             """UPDATE commitment_allocations
-            SET transaction_id=?,transaction_version=?,live_posting_id=?,allocated_amount=?,allocated_date=?
+            SET revision=revision+1,transaction_id=?,transaction_version=?,live_posting_id=?,allocated_amount=?,allocated_date=?
             WHERE id=? AND commitment_id=? AND stage=?""",
             (
                 command.transaction_id,

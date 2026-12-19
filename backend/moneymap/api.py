@@ -36,6 +36,7 @@ from moneymap.routers import (
     valuations,
     projects,
     net_worth,
+    expense_review,
 )
 
 DEFAULT_DB = os.environ.get("MONEYMAP_DB", "moneymap.db")
@@ -192,6 +193,7 @@ def create_app(db_path: str = DEFAULT_DB) -> FastAPI:
         valuations,
         projects,
         net_worth,
+        expense_review,
     ):
         app.include_router(feature.router)
     return app
