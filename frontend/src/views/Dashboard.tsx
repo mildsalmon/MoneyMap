@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { DashboardExpenses } from "./DashboardExpenses";
 import { rankExpenses } from "./expenseRanks";
 import { historyPreset } from "./historyQueryState";
@@ -16,6 +17,12 @@ const FUTURE = [
   { m: 6, label: "6개월" },
   { m: 12, label: "1년" },
 ];
+
+function ClosingLinks() {
+  return <div className="closing-links">
+    <Link to="/valuations">투자 계정 평가</Link>
+  </div>;
+}
 
 export function Dashboard({ gen, go }: ViewProps) {
   const [months, setMonths] = useState(12);
@@ -93,6 +100,7 @@ export function Dashboard({ gen, go }: ViewProps) {
             </button>
           )}
           <p style={{ color: "var(--faint)", fontSize: 12, marginTop: 10 }}>완료하면 이 자리에 순자산 차트가 나타납니다</p>
+          <ClosingLinks />
         </div>
       </div>
     );
@@ -107,6 +115,7 @@ export function Dashboard({ gen, go }: ViewProps) {
         </div>
         <time dateTime={todayIso()}><CalendarDays size={16} aria-hidden="true" />{new Intl.DateTimeFormat("ko-KR", { year: "numeric", month: "long", day: "numeric", weekday: "short" }).format(new Date(`${todayIso()}T12:00:00`))}</time>
       </header>
+      <ClosingLinks />
       {supportQuery.error && <p className="banner err" role="alert">장부 정보를 불러오지 못했습니다. {supportQuery.error} <button className="btn secondary" onClick={supportQuery.reload}>다시 불러오기</button></p>}
       {!supportQuery.data && !supportQuery.error && <p role="status">장부 정보 확인 중…</p>}
       <div className="dashboard-workspace">

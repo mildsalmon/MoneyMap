@@ -26,20 +26,22 @@ export function History(props: ViewProps & { readOnly?: boolean; deletion: Retur
   const tags = useQuery(`history-tags:${props.gen}`, signal => api.tags(signal));
   const [tagCache, setTagCache] = useState<string[]>([]);
   useEffect(() => { if (tags.data) setTagCache(tags.data); }, [tags.data]);
-  // URL changes own a fresh draft/request session. Mutation refreshes must not
-  // remount it: edit restoration and drafts survive generation changes.
-  return <HistorySession key={location.search} {...props} accounts={accounts} tags={tags} tagCache={tagCache}
+  const parsed = useMemo(() => readHistoryQuery(new URLSearchParams(location.search)), [location.search]);
+  // Filling in default URL parameters must not discard an in-progress draft.
+  // A change to the applied query still starts a fresh session.
+  const session = parsed.query ? historyKey(parsed.query) : location.search;
+  return <HistorySession key={session} parsed={parsed} {...props} accounts={accounts} tags={tags} tagCache={tagCache}
     {...props.deletion} />;
 }
 
-function HistorySession({ readOnly, gen, refresh, showToast, accounts, tags, tagCache, uncertainDeletes, onUncertainDelete, deleting, setDeleting, deletingRef }: ViewProps & ReturnType<typeof useHistoryDeletion> & {
+function HistorySession({ parsed, readOnly, gen, refresh, showToast, accounts, tags, tagCache, uncertainDeletes, onUncertainDelete, deleting, setDeleting, deletingRef }: ViewProps & ReturnType<typeof useHistoryDeletion> & {
+  parsed: ReturnType<typeof readHistoryQuery>;
   readOnly?: boolean;
   accounts: ReturnType<typeof useQuery<Account[]>>;
   tags: ReturnType<typeof useQuery<string[]>>;
   tagCache: string[];
 }) {
   const location = useLocation(), navigate = useNavigate();
-  const parsed = useMemo(() => readHistoryQuery(new URLSearchParams(location.search)), [location.search]);
   const applied = parsed.query, queryId = applied ? historyKey(applied) : "invalid";
   const restore = useRef(historyReturn(recalledHistory(location.key) ?? location.state?.restore)).current;
   const matchesRestore = !!applied && !!restore.query && historyKey(restore.query) === queryId;

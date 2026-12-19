@@ -2,6 +2,7 @@ import { Routes, Route, useNavigate, useLocation, useMatch } from "react-router-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeftRight, BarChart3, Workflow, CreditCard, FolderTree, GitBranch, PenLine, Repeat, ScrollText } from "lucide-react";
 import { api } from "./api";
+import { Valuations } from "./views/Valuations";
 import { Dashboard } from "./views/Dashboard";
 import { MoneyFlow } from "./views/MoneyFlow";
 import { Allocations } from "./views/Allocations";
@@ -51,7 +52,8 @@ export function App() {
   const salaryAlias = useMatch("/salaries");
   const onSalaries = useMatch("/transactions/salaries") !== null || !!salaryAlias;
   const onRules = useMatch("/rules/*") !== null;
-  const view = onRules ? "rules" : onFlow ? "flow" : onReconciliation ? "accounts" : location.pathname.startsWith("/scenarios") ? "scenarios" : onHistory || onSalaries || /^\/transactions\/\d+\/edit$/.test(location.pathname) ? "history" : (Object.keys(paths) as View[]).find(key => paths[key] === location.pathname);
+  const onClosing = useMatch("/valuations") !== null;
+  const view = onClosing ? "dashboard" : onRules ? "rules" : onFlow ? "flow" : onReconciliation ? "accounts" : location.pathname.startsWith("/scenarios") ? "scenarios" : onHistory || onSalaries || /^\/transactions\/\d+\/edit$/.test(location.pathname) ? "history" : (Object.keys(paths) as View[]).find(key => paths[key] === location.pathname);
   const setView = (next: View) => navigate(paths[next]);
   const [online, setOnline] = useState(true);
   const [status, setStatus] = useState<Awaited<ReturnType<typeof api.status>> | null>(null);
@@ -74,7 +76,7 @@ export function App() {
   const scenarioOverview = useMatch("/scenarios/:id");
   const cashMonth = useMatch("/scenarios/:id/cash-month");
   const onScenarioReport = !!cashMonth || (!!scenarioOverview && scenarioOverview.params.id !== "archived");
-  const readOnlyEntry = onRules || onHistory || onSalaries || onFlow || onStatistics || onReconciliation || view === "fx" || onScenarioReport;
+  const readOnlyEntry = view === "dashboard" || onRules || onHistory || onSalaries || onFlow || onStatistics || onReconciliation || view === "fx" || onScenarioReport;
   const didMaterialize = useRef(false);
   useEffect(() => {
     if (didMaterialize.current) return;
@@ -170,6 +172,7 @@ export function App() {
         )}
 
         <Routes>
+          <Route path="/valuations" element={<Valuations gen={gen} />} />
           <Route path="/" element={<Dashboard {...viewProps} />} />
           <Route path="/money-flow" element={<MoneyFlow gen={gen} />} />
           <Route path="/statistics/allocations" element={<Allocations gen={gen} />} />
