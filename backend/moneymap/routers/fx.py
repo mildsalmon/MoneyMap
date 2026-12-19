@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Request, Query
 
 from moneymap.adapters.sqlite import fx, fx_legacy, securities
 from moneymap.domain.securities import Dividend
+from moneymap.domain.fills import Fill
 from moneymap.dependencies import request_connection
 from moneymap.domain.fx import ApplySelection, LegacySelection, Quote, SaveTrade
 
@@ -60,3 +61,13 @@ def dividends(request: Request):
 @router.post("/dividends")
 def save_dividend(request: Request, body: Dividend):
     return securities.save_dividend(request.state.conn, body)
+
+
+@router.get("/fills")
+def fills(request: Request):
+    return securities.fills(request.state.conn)
+
+
+@router.post("/fills")
+def save_fill(request: Request, body: Fill):
+    return securities.save_fill(request.state.conn, body)
