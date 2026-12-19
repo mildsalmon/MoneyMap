@@ -4,7 +4,7 @@ import { fmtAbbrev, fmtDelta, fmtWon } from "../format";
 import { statisticsToday } from "./statisticsQuery";
 import { useQuery } from "./scenarios/useQuery";
 import { ledger, sankey, type Report, type Stream } from "./moneyFlowModel";
-import { CategoryTrendPanel } from "./CategoryTrendPanel";
+import { CategoryTrendPanel, initialTrend } from "./CategoryTrendPanel";
 import "./moneyFlow.css";
 
 function ribbons(items: Stream[], scale: number, totalHeight: number, right: boolean) {
@@ -107,7 +107,7 @@ function Trend({ rows, selected, choose }: {
 
 export function MoneyFlow({ gen }: { gen: number }) {
   const today = statisticsToday(), thisYear = today.slice(0, 4);
-  const [reset, setReset] = useState(0);
+  const [trend, setTrend] = useState(initialTrend);
   const [year, setYear] = useState(thisYear);
   const [month, setMonth] = useState("");
   const [excludeTax, setExcludeTax] = useState(false);
@@ -145,7 +145,7 @@ export function MoneyFlow({ gen }: { gen: number }) {
         </select>
         <label><input type="checkbox" checked={excludeTax} onChange={e => setExcludeTax(e.target.checked)} />세금 제외</label>
         <label><input type="checkbox" checked={salaryOnly} onChange={e => setSalaryOnly(e.target.checked)} />급여만 보기</label>
-        <button onClick={() => { chooseYear(thisYear); setExcludeTax(false); setSalaryOnly(false); setReset(r => r + 1); }}>초기화</button>
+        <button onClick={() => { chooseYear(thisYear); setExcludeTax(false); setSalaryOnly(false); setTrend(initialTrend); }}>초기화</button>
         <button onClick={query.reload}>새로고침</button>
       </div>
     </header>
@@ -164,7 +164,8 @@ export function MoneyFlow({ gen }: { gen: number }) {
       </section>
       <Breakdown report={data} />
       <section className="panel mf-history">
-        <CategoryTrendPanel key={reset} data={query.data} filters={filters} today={today}
+        <CategoryTrendPanel gen={gen} state={trend} update={change => setTrend(previous => ({ ...previous, ...change }))}
+          data={query.data} filters={filters} today={today}
           end={month ? period : !year || year === thisYear ? today.slice(0, 7) : year + "-12"}>
           <div className="mf-row"><h2>{year ? year + "년 월별" : "연도별"} 수지</h2>
             <span><i className="mf-income" />수입　<i className="mf-expense" />지출</span>
@@ -175,7 +176,7 @@ export function MoneyFlow({ gen }: { gen: number }) {
       </section>
     </div>
     <details><summary>집계 기준</summary>
-      실제 장부의 현재 계정 분류를 따릅니다. 보관 계정은 포함하고 이체·카드대금 상환·개시잔액은 제외합니다.
+      실제 장부의 현재 계정 분류를 따릅니다. 보관 계정은 포함하고 이체·카드대금 상환·개시잔액·환전·시스템 계정 거래는 제외합니다.
       남은 금액은 수입에서 순지출을 뺀 차액으로, 실제 저축·투자처를 나타내지 않습니다.
       필터는 이름이 ‘세금’ 또는 ‘급여’인 최상위 계정과 그 하위 계정에 적용됩니다.
     </details>
