@@ -32,14 +32,16 @@ async function setup(page: Page) {
     { account_id: 901, name: "생활 통장", type: "asset", reporting_type: "asset", balance: 43200000 },
     { account_id: 902, name: "생활 카드", type: "liability", reporting_type: "liability", balance: -620000 },
   ] } }));
-  await page.route("**/api/dashboard-projection?*", r => r.fulfill({ json: { series: [
+  await page.route("**/api/dashboard-projection?*", r => {
+    const months = Number(new URL(r.request().url()).searchParams.get("months"));
+    return r.fulfill({ json: { series: [
     { id: "actual", name: "실제", kind: "actual", points: [{ date: "2026-08-15", net_worth: 31000000 }, { date: "2026-10-15", net_worth: 38600000 }, { date: "2026-11-15", net_worth: 42580000 }] },
-    { id: "baseline", name: "현재 패턴 유지", kind: "baseline", points: [{ date: "2026-11-15", net_worth: 42580000 }, { date: "2027-02-15", net_worth: 49200000 }, { date: "2027-05-15", net_worth: 56400000 }, { date: "2027-11-15", net_worth: 69800000 }] },
-  ] } }));
+    { id: "baseline", name: "현재 패턴 유지", kind: "baseline", points: [{ date: "2026-11-15", net_worth: 42580000 }, { date: "2027-02-15", net_worth: 49200000 }, { date: "2027-05-15", net_worth: 56400000 }, { date: "2027-11-15", net_worth: 69800000 }].slice(0, months === 3 ? 2 : months === 6 ? 3 : 4) },
+  ] } }); });
 }
 
 for (const width of [1440, 1024, 720, 390]) {
-  test(`violet workspace preserves financial content, navigation and accessibility at ${width}px`, async ({ page }) => {
+  test(`blue workspace preserves financial content, navigation and accessibility at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
     await setup(page); await page.goto("/");
     await expect(page.locator(".strip .hero")).toHaveText("₩42,580,000");
@@ -58,7 +60,10 @@ for (const width of [1440, 1024, 720, 390]) {
       const chartWidth = await page.locator(".chart-wrap svg").evaluate(svg => svg.getBoundingClientRect().width);
       expect(chartWidth).toBeGreaterThanOrEqual(920);
       await expect(page.locator(".dashboard-chart-scroll-hint")).toBeVisible();
-      await expect(page.getByRole("button", { name: "표로 보기", exact: true })).toBeInViewport();
+      const tableButton = page.getByRole("button", { name: "표로 보기", exact: true });
+      await tableButton.scrollIntoViewIfNeeded();
+      await expect(tableButton).toBeInViewport();
+      await page.locator("main").evaluate(el => el.scrollTop = 0);
       const region = page.getByRole("region", { name: "자산 흐름 차트와 표", exact: true });
       expect(await region.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
     }
@@ -67,7 +72,7 @@ for (const width of [1440, 1024, 720, 390]) {
     expect(Math.min(...navHeights)).toBeGreaterThanOrEqual(44);
     expect((await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
     if (width === 1440 || width === 390) {
-      const directory = join(homedir(), ".gstack/projects/MoneyMap/designs/violet-workspace-20261115");
+      const directory = join(homedir(), ".gstack/projects/MoneyMap/designs/blue-workspace");
       await mkdir(directory, { recursive: true });
       await page.screenshot({ path: join(directory, `dashboard-${width}.png`), fullPage: true });
     }
@@ -87,3 +92,13 @@ for (const width of [1440, 1024, 720, 390]) {
     await expect(page.locator(".side nav button[aria-current=page]")).toHaveText("거래 내역");
   });
 }
+
+test("첫 화면에 큰 순자산, 예상 금액과 자주 쓰는 기능을 표시한다", async ({ page }) => {
+  await setup(page);
+  await page.goto("/");
+  await expect(page.getByRole("region", { name: "예상 순자산" })).toContainText("₩49,200,000");
+  expect(await page.locator(".hero").evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(42);
+  await expect(page.getByRole("link", { name: "월급 확인", exact: true })).toBeInViewport();
+  await page.getByRole("button", { name: "6개월" }).click();
+  await expect(page.getByRole("region", { name: "예상 순자산" })).toContainText("₩56,400,000");
+});

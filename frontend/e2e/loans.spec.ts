@@ -222,7 +222,7 @@ test('명세 차이와 금리 경계, 배분 한도, 월 실적 및 읽기 전�
       await expect(page.locator('main')).toContainText(text);
     }
     await page.getByText(/차이 −₩1/).click();
-    await expect(page.locator('details[open]')).toContainText(tag + '10');
+    await expect(page.locator('details[open]').filter({ has: page.getByText(/차이 −₩1/) })).toContainText(tag + '10');
     await touch(page);
     await page.getByText('잔액 대사로 돌아가기').click();
     await page.getByLabel('대사 계정').selectOption(String(debt));

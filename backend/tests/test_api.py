@@ -1162,3 +1162,24 @@ def test_scenario_balance_uses_raw_balance_for_overdraft_reporting(client):
     row = next(item for item in result["accounts"] if item["account_id"] == overdraft)
     assert row["balance"] == -1000
     assert row["reporting_type"] == "liability"
+
+
+def test_calendar_reads_only_requested_month_and_preserves_amounts(client):
+    bank = make_account(client, "통장", "asset")
+    food = make_account(client, "식비", "expense")
+    for day in ("2024-01-31", "2024-02-01", "2024-02-29", "2024-03-01"):
+        response = client.post("/api/transactions", json={
+            "date": day, "description": "식비",
+            "postings": [
+                {"account_id": bank, "amount": -1200},
+                {"account_id": food, "amount": 1200},
+            ],
+        })
+        assert response.status_code == 201, response.text
+    url = "/api/transactions"
+    rows = client.get(url, params={"month": "2024-02", "exact_minor": "true"}).json()
+    assert [row["date"] for row in rows] == ["2024-02-01", "2024-02-29"]
+    assert rows[0]["postings"][0]["amount"]["amount"] == -1200
+    assert len(client.get(url).json()) == 4
+    for invalid in ("0000-12", "2024-13", "2024-02-01", "invalid"):
+        assert client.get(url, params={"month": invalid}).status_code == 422
