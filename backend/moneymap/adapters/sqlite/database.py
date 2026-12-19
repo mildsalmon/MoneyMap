@@ -17,6 +17,7 @@ import sqlite3
 
 from .fx_migration import migrate_fx
 from .salary_migration import migrate_salaries
+from .allocation_migration import migrate_allocations
 from .commitment_migration import migrate_commitments
 from .living_categories import migrate_living_categories
 from .account_history import migrate_account_history
@@ -394,6 +395,7 @@ MIGRATIONS = (
     migrate_fx,
     migrate_salaries,
     migrate_commitments,
+    migrate_allocations,
 )
 
 

@@ -36,6 +36,7 @@ export function Salaries({ gen }: { gen: number }) {
   return <div className="salary">
     <Link to={"/transactions?" + search}>거래 내역으로</Link>
     <h1>월별 급여표</h1>
+    <Link className="allocation-link" to="/statistics/allocations">월 배분표</Link>
     <SalaryBoundary key={location.key}>
       <SalaryReport gen={gen} transaction={transaction} historySearch={search.toString()} />
     </SalaryBoundary>

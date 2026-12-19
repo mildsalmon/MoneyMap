@@ -1,8 +1,8 @@
 import { useRef, useState } from "react";
-import { Link, useBlocker } from "react-router-dom";
+import { Link, useSearchParams, useBlocker } from "react-router-dom";
 import { req, ApiError } from "../api/core";
 import type { Commitment, Details, Outflow, Report, Stage } from "../api/commitments";
-import { fmtWon, todayIso } from "../format";
+import { fmtWon, queryMonth, todayIso } from "../format";
 import { useQuery } from "./scenarios/useQuery";
 import "./commitments.css";
 
@@ -25,7 +25,8 @@ type Selection = { day: string; posting: string; stage: Stage; replace?: number 
 
 export function Commitments({ gen }: { gen: number }) {
   const today = todayIso();
-  const [month, setMonth] = useState(today.slice(0, 7));
+  const [params] = useSearchParams();
+  const [month, setMonth] = useState(() => queryMonth(params.get("month"), today));
   const [asOf, setAsOf] = useState(today);
   const [roll, setRoll] = useState("none");
   const [id, setId] = useState<number>();

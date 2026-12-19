@@ -46,3 +46,7 @@ export function commaInput(raw: string): { display: string; value: number } {
   const value = digits ? parseInt(digits, 10) : 0;
   return { display: value ? value.toLocaleString("ko-KR") : "", value };
 }
+
+export function queryMonth(value: string | null, today: string) {
+  return value && /^\d{4}-(0[1-9]|1[0-2])$/.test(value) && value > "0000-12" ? value : today.slice(0, 7);
+}

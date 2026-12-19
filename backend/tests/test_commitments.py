@@ -39,7 +39,7 @@ def test_commitment_migration_failure_restores_verified_v17(tmp_path, monkeypatc
         assert restored.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert restored.execute("PRAGMA user_version").fetchone()[0] == 17
         init_db(restored)
-        assert restored.execute("PRAGMA user_version").fetchone()[0] == 18
+        assert restored.execute("PRAGMA user_version").fetchone()[0] == len(database.MIGRATIONS)
         assert restored.execute("SELECT name FROM accounts WHERE name='복구통장'").fetchone()
         assert restored.execute("SELECT * FROM commitments").fetchall() == []
         assert restored.execute("PRAGMA foreign_key_check").fetchall() == []
