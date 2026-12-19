@@ -24,6 +24,7 @@ from moneymap.domain.projection import ProjectionEvent
 from moneymap.domain.services import validate_postable_accounts
 from .account_history import posting_accounts_on
 from .accounts import SqliteAccountRepository
+from .commitment_capacity import check_withdrawal
 from .common import _account_write
 from .transactions import _insert_txn
 
@@ -452,6 +453,7 @@ def allocate(conn, command):
             touched.add(allocation.installment_id)
         for row_id in touched:
             validate_row_history(conn, row_id)
+        check_withdrawal(conn, command.transaction_id)
         return {"transaction_id": command.transaction_id}
 
     return mutate(conn, command, "allocate", command.transaction_id, apply)

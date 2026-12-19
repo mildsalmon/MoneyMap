@@ -1,5 +1,6 @@
 from uuid import uuid4
 
+import pytest
 import test_api
 import test_commitments as obligations
 from test_allocations import transfer
@@ -361,7 +362,10 @@ def test_restoring_a_replaced_link_does_not_revive_reassigned_shares(client):
     save(client, settlement_command(stale, amounts=[]), 409)
 
 
-def test_reclassified_legacy(client):
+@pytest.mark.parametrize("stage_of_exchange", ["payment", "settlement"])
+def test_reclassified_legacy(client, stage_of_exchange):
+    from collections import Counter
+    from moneymap.adapters.sqlite.cash_month import _credits
     from test_fx import buy, DAY, insert
     from moneymap.adapters.sqlite import connect
     from contextlib import closing
@@ -380,10 +384,11 @@ def test_reclassified_legacy(client):
     purchase = detail(client, tid)
     a1, a2 = [transfer(client, expense, bank, 7225, "2026-06-12") for i in range(2)]
     receipt = obligations.save(client, obligations.schedule(amount="14450"))
+    other_stage = "payment" if stage_of_exchange == "settlement" else "settlement"
     for txn, stage, amount in [
-        (purchase, "payment", 14450),
-        (a1, "settlement", 7225),
-        (a2, "settlement", 7225),
+        (purchase, stage_of_exchange, 14450),
+        (a1, other_stage, 7225),
+        (a2, other_stage, 7225),
     ]:
         (posting,) = obligations.report(client, transaction_id=txn["id"])["postings"]
         receipt = obligations.save(
@@ -402,8 +407,9 @@ def test_reclassified_legacy(client):
     def june():
         return report(client, basis="settlement", start="2026-06-01", end="2026-06-30")
 
-    s1, s2 = june()["settlements"]
-    save(client, settlement_command(s1, "proportional"))
+    settlements = june()["settlements"]
+    save(client, settlement_command(settlements[0], "proportional"))
+    assert june()["total"] != "0"
     s = dict(transaction_id=tid, trade=buy(bank))
     p = client.post("/api/fx/legacy/preview", json=s).json()
     res = client.post(
@@ -411,6 +417,13 @@ def test_reclassified_legacy(client):
     )
     assert res.is_success, res.text
     result = june()
-    assert result["settlements"][0]["recheck"]
-    assert result["unassigned"] == "14450"
-    save(client, settlement_command(s2, "proportional"), 409)
+    assert result["total"] == "0"
+    if stage_of_exchange == "settlement":
+        assert result["settlements"] == []
+        assert obligations.report(client)["rows"][0]["settled_total"] == "0"
+        with closing(connect(client.app.state.db_path)) as conn:
+            assert not _credits(conn, "2026-06-30", Counter())
+    else:
+        assert result["settlements"][0]["recheck"]
+        assert result["unassigned"] == "14450"
+    save(client, settlement_command(settlements[-1], "proportional"), 409)

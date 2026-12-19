@@ -15,7 +15,7 @@ from moneymap.domain.errors import DomainConflictError, DomainValidationError
 from moneymap.domain.installments import row_balances
 from moneymap.domain.scenario import ACTUAL_SCENARIO_ID
 
-from .commitments import confirmed_schedules
+from .commitments import NON_FX, confirmed_schedules
 from .common import _account_write
 from .installments import statement_costs
 from .krw_reporting import KRW_TRANSACTION
@@ -141,7 +141,7 @@ REPORTABLE = f"""
     t.scenario_id={ACTUAL_SCENARIO_ID} AND t.posted=1 AND {KRW_TRANSACTION}
     AND NOT EXISTS(SELECT 1 FROM postings x JOIN accounts b ON x.account_id=b.id
                    WHERE x.txn_id=t.id AND b.is_system=1)
-    AND NOT EXISTS(SELECT 1 FROM fx_trades WHERE t.id=krw_txn OR t.id=native_txn OR t.id=legacy_txn)
+    AND {NON_FX}
 """
 
 
@@ -592,7 +592,7 @@ def principal_payments(transactions, accounts, confirmed, excluded, refunds):
     paid = Counter()
     for txn, postings in transactions.items():
         offset = max(0, refunds[txn]) - sum(
-            value for i, value in postings.items() if i in accounts and value < 0
+            value for value in postings.values() if value < 0
         )
         for i, value in postings.items():
             if i in accounts and value > 0:

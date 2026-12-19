@@ -10,6 +10,7 @@ from moneymap.domain.commitment import (
 from moneymap.domain.errors import DomainConflictError, DomainValidationError
 from moneymap.domain.scenario import ACTUAL_SCENARIO_ID
 
+from .commitment_capacity import check_confirmation, check_withdrawal
 from .commitment_sources import (
     OUTFLOW_ACCOUNTS,
     candidates,
@@ -18,6 +19,7 @@ from .commitment_sources import (
 )
 from .common import _account_write
 
+NON_FX = "NOT EXISTS (SELECT 1 FROM fx_trades WHERE t.id IN (krw_txn,native_txn,legacy_txn))"
 OUTFLOWS = f"""
     SELECT p.id posting_id,t.id transaction_id,t.edit_version transaction_version,
            t.date,t.description,a.name account,a.type,p.amount,t.source_rule_id
@@ -27,17 +29,17 @@ OUTFLOWS = f"""
       AND a.type IN ('asset','liability') AND a.currency='KRW' AND a.is_system=0
       AND NOT EXISTS (SELECT 1 FROM postings other JOIN accounts b ON b.id=other.account_id
                       WHERE other.txn_id=t.id AND b.is_system=1)
-      AND NOT EXISTS (SELECT 1 FROM fx_trades WHERE t.id IN (krw_txn,native_txn,legacy_txn))
+      AND {NON_FX}
 """
 
 
 def links(conn, where="", params=()):
     return conn.execute(
-        """
+        f"""
         SELECT l.*,t.edit_version IS NOT l.transaction_version AS needs_relink
         FROM commitment_allocations l
         LEFT JOIN postings p ON p.id=l.live_posting_id AND p.txn_id=l.transaction_id
-        LEFT JOIN transactions t ON t.id=p.txn_id AND t.posted=1
+        LEFT JOIN transactions t ON t.id=p.txn_id AND t.posted=1 AND {NON_FX}
     """
         + where
         + " ORDER BY l.id",
@@ -123,6 +125,7 @@ def _allocate(conn, command: Allocation):
     used = sum(max(stage_totals(group).values()) for group in by_bill.values())
     if used > -posting["amount"]:
         raise DomainConflictError("출금 분개 금액을 초과했습니다")
+    check_withdrawal(conn, command.transaction_id)
     return command.id
 
 
@@ -186,6 +189,8 @@ def save_commitment(conn, command):
             target = _schedule(conn, command)
         else:
             target = _allocate(conn, command)
+        if isinstance(command, SourceSelection) or (isinstance(command, Schedule) and command.id):
+            check_confirmation(conn, target)
         amount = conn.execute("SELECT amount FROM commitments WHERE id=?", (target,)).fetchone()[0]
         totals = stage_totals(links(conn, " WHERE l.commitment_id=?", (target,)))
         if any(value > amount for value in totals.values()):

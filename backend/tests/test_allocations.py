@@ -605,20 +605,22 @@ def test_manual_outflow_is_not_a_deposit_and_transfers_balance(client, monkeypat
     assert data["rows"]["savings"]["actual"] == "-30"
 
 
-def test_borrowing_and_refinancing_are_not_principal_payments(client):
+@pytest.mark.parametrize("include_new_loan", [True, False])
+def test_borrowing_and_refinancing_are_not_principal_payments(client, include_new_loan):
     bank = test_api.make_account(client, "통장", "asset")
     a, b = [
         test_api.make_account(client, name, "liability")
         for name in ["기존 대출", "신규 대출"]
     ]
-    save(client, target("debt_principal", a, b))
+    mapped = [a, b] if include_new_loan else [a]
+    save(client, target("debt_principal", *mapped))
     transfer(client, bank, a, 100)
     transfer(client, a, bank, 5)
     transfer(client, a, b, 95)
     result = report(client)
     row = result["rows"]["debt_principal"]
     assert row["actual"] == row["average"] == "5"
-    assert row["net"] == {str(a): "5", str(b): "0"}
+    assert row["net"] == {str(k): "5" if k == a else "0" for k in mapped}
     assert result["unallocated"] == "-5"
 
 

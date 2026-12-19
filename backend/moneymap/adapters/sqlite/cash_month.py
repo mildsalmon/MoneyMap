@@ -19,6 +19,7 @@ from moneymap.domain.projection import ProjectionEvent, ProjectionInputs, expand
 
 from .allocations import matches_destination, occurrence_postings, owners, targets
 from .commitment_sources import candidates, verified_evidence, verified_planned_identity
+from .commitments import NON_FX
 from .krw_reporting import KRW_TRANSACTION
 from .projection import ProjectionInputReader
 from .reporting import SqliteLedgerQueries
@@ -95,11 +96,11 @@ def _automatic_payments(conn, as_of, sources):
 def _credits(conn, as_of, generated):
     explicit = Counter()
     for key, txn, account, amount in conn.execute(
-        """SELECT l.commitment_id,t.id,p.account_id,l.allocated_amount FROM commitment_allocations l
+        f"""SELECT l.commitment_id,t.id,p.account_id,l.allocated_amount FROM commitment_allocations l
         JOIN postings p ON p.id=l.live_posting_id AND p.txn_id=l.transaction_id
         JOIN accounts a ON a.id=p.account_id JOIN transactions t ON t.id=p.txn_id
         WHERE l.stage='settlement' AND t.edit_version=l.transaction_version AND t.posted=1 AND t.scenario_id=1
-        AND t.date<=? AND a.type='asset' AND p.amount<0""",
+        AND t.date<=? AND a.type='asset' AND p.amount<0 AND {NON_FX}""",
         (as_of,),
     ):
         explicit[key, txn, account] += amount
