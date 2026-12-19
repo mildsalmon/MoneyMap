@@ -15,10 +15,10 @@ from moneymap.domain.errors import DomainConflictError, DomainValidationError
 from moneymap.domain.installments import row_balances
 from moneymap.domain.scenario import ACTUAL_SCENARIO_ID
 
-from .commitments import NON_FX, confirmed_schedules
+from .commitments import confirmed_schedules
 from .common import _account_write
 from .installments import statement_costs
-from .krw_reporting import KRW_TRANSACTION
+from .krw_reporting import KRW_TRANSACTION, NON_FX
 from .salaries import salary_report
 
 ACCOUNT_TYPES = dict(savings="asset", investment="asset", debt_principal="liability")

@@ -10,6 +10,7 @@ from moneymap.domain.valuation import as_string, performance
 from moneymap.domain.errors import DomainConflictError, DomainValidationError
 
 from .common import _account_write
+from .krw_reporting import NON_FX
 
 
 def _check_account(conn, account_id):
@@ -93,13 +94,13 @@ def fill_earnings(conn, start, end):
     """
     holdings = defaultdict(Holding)
     result = {}
-    rows = conn.execute("""
+    rows = conn.execute(f"""
         SELECT f.*, p.amount, p.currency AS cash_currency, t.date, t.edit_version, q.rate,
           (SELECT count(*) FROM postings WHERE txn_id=t.id) AS leg_count,
           EXISTS (SELECT 1 FROM postings x JOIN accounts a ON a.id=x.account_id
                   WHERE x.txn_id=t.id AND a.type IN ('income','expense')) AS has_income
         FROM fills f
-        LEFT JOIN transactions t ON t.id=f.transaction_id AND t.scenario_id=1 AND t.posted=1
+        LEFT JOIN transactions t ON t.id=f.transaction_id AND t.scenario_id=1 AND t.posted=1 AND {NON_FX}
         LEFT JOIN postings p ON p.id=f.live_posting_id AND p.txn_id=t.id AND p.account_id=f.account_id
         LEFT JOIN fx_quotes q ON q.currency=f.currency AND q.rate_date=t.date
         ORDER BY f.executed_at, f.sequence, f.id

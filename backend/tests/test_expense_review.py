@@ -362,13 +362,11 @@ def test_restoring_a_replaced_link_does_not_revive_reassigned_shares(client):
     save(client, settlement_command(stale, amounts=[]), 409)
 
 
-@pytest.mark.parametrize("stage_of_exchange", ["payment", "settlement"])
-def test_reclassified_legacy(client, stage_of_exchange):
-    from collections import Counter
-    from moneymap.adapters.sqlite.cash_month import _credits
-    from test_fx import buy, DAY, insert
-    from moneymap.adapters.sqlite import connect
+@pytest.fixture
+def exchange_source(client):
     from contextlib import closing
+    from moneymap.adapters.sqlite import connect
+    from test_fx import DAY, insert
 
     bank = test_api.make_account(client, "은행", "asset")
     expense = test_api.make_account(client, "원화에서달러로환전", "expense")
@@ -381,6 +379,46 @@ def test_reclassified_legacy(client, stage_of_exchange):
             VALUES(?,?,'synthetic.csv',?,?, 'USD','14450','0','비용','원화에서달러로환전','자산','통장')""",
             (tid, "a" * 64, 2, DAY),
         )
+    return bank, expense, tid
+
+
+def convert_exchange(client, bank, tid):
+    from test_fx import buy
+
+    s = dict(transaction_id=tid, trade=buy(bank))
+    p = client.post("/api/fx/legacy/preview", json=s).json()
+    res = client.post(
+        "/api/fx/legacy/apply", json=s | {"preview_hash": p["preview_hash"]}
+    )
+    assert res.is_success, res.text
+
+
+def test_fx_conversion_removes_fill_link_and_preserves_fee(client, exchange_source):
+    from test_fills import fill, save as add_fill
+    from test_net_worth import close
+    from test_fx import DAY
+
+    bank, _, tid = exchange_source
+    (posting,) = obligations.report(client, transaction_id=tid)["postings"]
+    link = {k: posting[k] for k in ("posting_id", "transaction_id", "transaction_version")}
+    add_fill(client, fill(bank, 1, "1", "14450", executed_at=DAY+"T10:00", link=link))
+    convert_exchange(client, bank, tid)
+    quote = dict(rate_date="2026-06-30", rate="1400", source="합성 명세", currency="USD")
+    assert client.put("/api/fx/quotes", json=quote).is_success
+    result = close(client, "2026-05", "2026-06")
+    assert (result["change"], result["net_income"], result["other"]) == ("-100", "-100", "0")
+    assert client.get("/api/fx/fills").json()["rows"][0]["needs_relink"]
+    add_fill(client, fill(bank, 2, "1", "14450", executed_at=DAY+"T10:00", link=link), 409)
+
+
+@pytest.mark.parametrize("stage_of_exchange", ["payment", "settlement"])
+def test_reclassified_legacy(client, stage_of_exchange, exchange_source):
+    from collections import Counter
+    from contextlib import closing
+    from moneymap.adapters.sqlite import connect
+    from moneymap.adapters.sqlite.cash_month import _credits
+
+    bank, expense, tid = exchange_source
     purchase = detail(client, tid)
     a1, a2 = [transfer(client, expense, bank, 7225, "2026-06-12") for i in range(2)]
     receipt = obligations.save(client, obligations.schedule(amount="14450"))
@@ -410,12 +448,7 @@ def test_reclassified_legacy(client, stage_of_exchange):
     settlements = june()["settlements"]
     save(client, settlement_command(settlements[0], "proportional"))
     assert june()["total"] != "0"
-    s = dict(transaction_id=tid, trade=buy(bank))
-    p = client.post("/api/fx/legacy/preview", json=s).json()
-    res = client.post(
-        "/api/fx/legacy/apply", json=s | {"preview_hash": p["preview_hash"]}
-    )
-    assert res.is_success, res.text
+    convert_exchange(client, bank, tid)
     result = june()
     assert result["total"] == "0"
     if stage_of_exchange == "settlement":

@@ -18,8 +18,8 @@ from .commitment_sources import (
     select_source,
 )
 from .common import _account_write
+from .krw_reporting import NON_FX
 
-NON_FX = "NOT EXISTS (SELECT 1 FROM fx_trades WHERE t.id IN (krw_txn,native_txn,legacy_txn))"
 OUTFLOWS = f"""
     SELECT p.id posting_id,t.id transaction_id,t.edit_version transaction_version,
            t.date,t.description,a.name account,a.type,p.amount,t.source_rule_id

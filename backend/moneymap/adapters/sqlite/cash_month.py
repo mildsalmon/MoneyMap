@@ -19,8 +19,7 @@ from moneymap.domain.projection import ProjectionEvent, ProjectionInputs, expand
 
 from .allocations import matches_destination, occurrence_postings, owners, targets
 from .commitment_sources import candidates, verified_evidence, verified_planned_identity
-from .commitments import NON_FX
-from .krw_reporting import KRW_TRANSACTION
+from .krw_reporting import KRW_TRANSACTION, NON_FX
 from .projection import ProjectionInputReader
 from .reporting import SqliteLedgerQueries
 from .scenarios import ScenarioWriter

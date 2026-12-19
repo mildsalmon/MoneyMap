@@ -9,6 +9,7 @@ from moneymap.domain.fx import round_won
 from moneymap.domain.fills import Holding, display
 from moneymap.domain.money import MINOR_UNITS
 from .common import _account_write
+from .krw_reporting import NON_FX
 
 
 def migrate_dividends(conn):
@@ -29,11 +30,11 @@ def migrate_dividends(conn):
 ASSETS = """SELECT a.id,a.name,a.currency FROM accounts a
 WHERE a.type='asset' AND a.is_placeholder=0
 AND NOT EXISTS(SELECT 1 FROM accounts c WHERE c.parent_id=a.id)"""
-CASH = """SELECT p.id posting_id,p.txn_id transaction_id,t.edit_version transaction_version,
+CASH = f"""SELECT p.id posting_id,p.txn_id transaction_id,t.edit_version transaction_version,
           t.date,t.description,p.amount,p.currency,p.account_id
           FROM postings p JOIN transactions t ON t.id=p.txn_id
           WHERE t.scenario_id=1 AND t.posted=1 AND typeof(p.amount)='integer'
-          AND NOT EXISTS(SELECT 1 FROM fx_trades f WHERE t.id=f.krw_txn OR t.id=f.native_txn)
+          AND {NON_FX}
           AND NOT EXISTS(SELECT 1 FROM postings s JOIN accounts a ON a.id=s.account_id
             WHERE s.txn_id=t.id AND a.type='equity')"""
 
@@ -150,7 +151,7 @@ def records(conn, table, order, where="", args=()):
     for record in conn.execute(
         f"""SELECT e.*,a.name,t.date linked_day,t.description,p.amount actual,p.currency actual_currency
         FROM {table} e JOIN accounts a ON a.id=e.account_id
-        LEFT JOIN transactions t ON t.id=e.transaction_id AND t.posted=1 AND t.scenario_id=1 AND t.edit_version=e.transaction_version
+        LEFT JOIN transactions t ON t.id=e.transaction_id AND t.posted=1 AND t.scenario_id=1 AND t.edit_version=e.transaction_version AND {NON_FX}
         LEFT JOIN postings p ON p.id=e.live_posting_id AND p.txn_id=t.id
         {where} ORDER BY {order}""",
         args,
