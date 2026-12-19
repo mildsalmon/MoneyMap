@@ -19,6 +19,7 @@ from moneymap.adapters.sqlite.backup import run_daily_backup
 from moneymap.http_errors import install_error_handlers
 from moneymap.routers import (
     allocations,
+    cash_month,
     commitments,
     salaries,
     fx,
@@ -183,6 +184,7 @@ def create_app(db_path: str = DEFAULT_DB) -> FastAPI:
         salaries,
         commitments,
         allocations,
+        cash_month,
         loans,
     ):
         app.include_router(feature.router)

@@ -44,6 +44,7 @@ export function ScenarioOverview({
     <div>
       <div className="scenario-controls">
         <h2>{label} 전망</h2>
+        <Link className="btn secondary" to={`/scenarios/${scenario.id}/cash-month`}>월간 현금표</Link>
         {data?.capabilities?.scenario_liquidity === true && (
           <div role="group" aria-label="전망 지표">
             {(["net_worth", "cash"] as const).map((key) => (

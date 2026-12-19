@@ -1,4 +1,8 @@
-"""v18 adds only auxiliary schedules, never ledger entries."""
+"""Schedule migrations never change ledger entries."""
+
+
+def migrate_planned_evidence(conn):
+    conn.execute("ALTER TABLE commitment_sources ADD COLUMN planned_evidence TEXT")
 
 
 def migrate_commitments(conn):

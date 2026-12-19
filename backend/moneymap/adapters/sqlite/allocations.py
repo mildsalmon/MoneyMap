@@ -258,48 +258,54 @@ class Bill:
         )
 
 
-def generated_credits(conn, scope, mapped, rows):
-    """Check the frozen destination before using any leg of an occurrence."""
-    generated = Counter()
-    review = set()
+def occurrence_postings(conn, scope=None):
     legs = defaultdict(list)
     for leg in conn.execute(
         f"""
         SELECT c.id AS plan,t.id AS txn,o.to_account_id,d.type AS destination_type,
-               p.account_id,p.id,p.amount,a.type FROM allocation_occurrences o
+               p.account_id,p.id,p.amount,a.type,t.date,c.due_date,c.account_id AS funding,
+               c.amount AS confirmed_amount FROM allocation_occurrences o
         JOIN commitments c ON c.id=o.commitment_id
         JOIN transactions t ON t.id=o.transaction_id
         JOIN postings p ON p.txn_id=t.id JOIN accounts a ON a.id=p.account_id
         LEFT JOIN accounts d ON d.id=o.to_account_id
-        WHERE {PAYMENT_SCOPE} AND {REPORTABLE}
+        WHERE {PAYMENT_SCOPE if scope is not None else "1"} AND {REPORTABLE}
     """,
-        scope,
+        scope or {},
     ):
         legs[leg["plan"], leg["txn"]].append(leg)
+    return legs
+
+
+def matches_destination(plan, postings, mapped, rows):
+    """Check the frozen destination before using any leg of an occurrence."""
+    destination = postings[0]["to_account_id"]
+    debits = [leg for leg in postings if leg["amount"] > 0]
+    if {leg["account_id"] for leg in debits} == {destination}:
+        return True
+    if len(debits) < 2:
+        return False
 
     def purposes(account, kind):
         return ["spending"] if kind == "expense" else mapped[account]
 
-    for (plan, txn), postings in legs.items():
-        destination = postings[0]["to_account_id"]
-        debits = [leg for leg in postings if leg["amount"] > 0]
-        if {leg["account_id"] for leg in debits} != {destination}:
-            # A split confirmed after posting has no single destination in #39.
-            expected = (
-                purposes(destination, postings[0]["destination_type"])
-                if destination
-                else [p for p, row in rows.items() if plan in row["commitment_ids"]]
-            )
-            if (
-                len(debits) < 2
-                or len(expected) != 1
-                or any(
-                    purposes(leg["account_id"], leg["type"]) != expected
-                    for leg in debits
-                )
-            ):
-                review.add(plan)
-                continue
+    expected = (
+        purposes(destination, postings[0]["destination_type"])
+        if destination
+        else [p for p, row in rows.items() if plan in row["commitment_ids"]]
+    )
+    return len(expected) == 1 and all(
+        purposes(leg["account_id"], leg["type"]) == expected for leg in debits
+    )
+
+
+def generated_credits(conn, scope, mapped, rows):
+    generated = Counter()
+    review = set()
+    for (plan, txn), postings in occurrence_postings(conn, scope).items():
+        if not matches_destination(plan, postings, mapped, rows):
+            review.add(plan)
+            continue
         for leg in postings:
             if leg["amount"] < 0 and leg["type"] in ("asset", "liability"):
                 generated[plan, txn, leg["account_id"], leg["id"]] -= leg["amount"]
