@@ -14,6 +14,7 @@ from moneymap.app_services.scenarios import now
 from moneymap.adapters.sqlite.projection import ProjectionInputReader
 from moneymap.adapters.sqlite.expense_days import expense_accounts, read_expense_days
 from moneymap.adapters.sqlite.statistics import read_statistics
+from moneymap.domain.compound import Comparison, compare_plans
 from moneymap.dependencies import repos, request_connection
 from moneymap.amounts_json import MAX_SAFE_INTEGER
 from moneymap.domain import (
@@ -223,3 +224,8 @@ def dashboard_projection(
         else:
             visible.append(series)
     return {**result, "series": visible}
+
+
+@router.post("/api/compound-preview")
+def compound_preview(body: Comparison):
+    return compare_plans(body)

@@ -71,6 +71,7 @@ export function Scenarios({
         <h1 ref={heading} tabIndex={-1}>
           {archived ? "시나리오 보관함" : "시나리오"}
         </h1>
+        {!archived && <Link to="/scenarios/compound">장기 복리 비교</Link>}
         <Link to={archived ? "/scenarios" : "/scenarios/archived"}>
           {archived ? "활성 시나리오" : "보관함"}
         </Link>
